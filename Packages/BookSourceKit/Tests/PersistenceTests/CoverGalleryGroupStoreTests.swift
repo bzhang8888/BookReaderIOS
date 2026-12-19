@@ -105,4 +105,52 @@ final class CoverGalleryGroupStoreTests: XCTestCase {
             XCTAssertEqual(error as? CoverGalleryGroupStore.GalleryError, .emptyGroup)
         }
     }
+
+    func testBackupRestoresIntoAnotherDevicesGallery() async throws {
+        let source = makeStore()
+        let group = try await source.addGroup(name: "古风")
+        try await source.addImage(groupId: group.id, data: png, suggestedName: "a.png")
+        try await source.addImage(groupId: group.id, data: png + Data([7]), suggestedName: "b.png")
+        try await source.setDefault(id: group.id, isDefault: true)
+        let backup = try await source.exportBackup()
+
+        // Round-trips through JSON (how it's actually stored/uploaded).
+        let decoded = try JSONDecoder().decode(CoverGalleryGroupStore.Backup.self, from: JSONEncoder().encode(backup))
+        XCTAssertEqual(decoded, backup)
+
+        let target = makeStore()
+        let other = try await target.addGroup(name: "本机的")
+        try await target.setDefault(id: other.id, isDefault: true)
+        // A local file already named a.png must not be overwritten by the restored group's a.png.
+        try await target.addImage(groupId: other.id, data: Data([1, 1, 1]), suggestedName: "a.png")
+
+        let counts = try await target.restore(decoded)
+        XCTAssertEqual(counts.inserted, 1)
+        XCTAssertEqual(counts.updated, 0)
+        let groups = try await target.groups()
+        XCTAssertEqual(groups.map(\.name), ["本机的", "古风"])
+        XCTAssertEqual(groups.map(\.isDefault), [false, true])
+        let restored = groups[1]
+        XCTAssertEqual(restored.images.count, 2)
+        XCTAssertNotEqual(restored.images[0].fileName, "a.png")
+        let bytes = try Data(contentsOf: await target.fileURL(for: restored.images[1]))
+        XCTAssertEqual(bytes, png + Data([7]))
+        let untouched = try Data(contentsOf: await target.fileURL(for: groups[0].images[0]))
+        XCTAssertEqual(untouched, Data([1, 1, 1]))
+    }
+
+    func testRestoringAgainUpdatesInPlaceAndDropsRemovedImages() async throws {
+        let store = makeStore()
+        let group = try await store.addGroup(name: "g")
+        try await store.addImage(groupId: group.id, data: png, suggestedName: "keep.png")
+        let backup = try await store.exportBackup()
+        let extra = try await store.addImage(groupId: group.id, data: png, suggestedName: "extra.png")
+        let extraPath = await store.fileURL(for: try XCTUnwrap(extra)).path
+
+        let counts = try await store.restore(backup)
+        XCTAssertEqual(counts.updated, 1)
+        let images = try await store.groups()[0].images
+        XCTAssertEqual(images.map(\.fileName), ["keep.png"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extraPath))
+    }
 }

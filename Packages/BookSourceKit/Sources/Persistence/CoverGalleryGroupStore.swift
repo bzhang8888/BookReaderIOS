@@ -208,6 +208,71 @@ public actor CoverGalleryGroupStore {
         return CoverGalleryPicker.Pool(groupId: group.id, seed: group.randomSeed, fileURLs: urls)
     }
 
+    // MARK: - Backup
+
+    /// Everything needed to rebuild the gallery elsewhere: groups plus the image bytes, keyed by
+    /// file name (unique within the image directory). `Data` encodes as base64 in JSON, so this
+    /// rides along in the same JSON-based WebDAV / local-file backup as every other category.
+    public struct Backup: Codable, Equatable, Sendable {
+        public var groups: [CoverGalleryGroup]
+        public var imageData: [String: Data]
+    }
+
+    public func exportBackup() async throws -> Backup {
+        let all = try await groups()
+        var data: [String: Data] = [:]
+        for image in all.flatMap(\.images) {
+            if let bytes = try? Data(contentsOf: fileURL(for: image)) { data[image.fileName] = bytes }
+        }
+        return Backup(groups: all, imageData: data)
+    }
+
+    /// Upserts by group id. An image already present locally (same image id in the same group)
+    /// overwrites its existing file; new images get a fresh non-colliding file name; images the
+    /// backup dropped from a group are deleted. Images whose bytes are missing from the backup are
+    /// skipped. If a restored group is the default, it stays the only default.
+    @discardableResult
+    public func restore(_ backup: Backup) async throws -> (inserted: Int, updated: Int) {
+        var all = try await groups()
+        var inserted = 0
+        var updated = 0
+        for incoming in backup.groups {
+            var group = incoming
+            let existingIndex = all.firstIndex { $0.id == group.id }
+            let localById = existingIndex.map { index in
+                Dictionary(all[index].images.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            } ?? [:]
+            group.images = try group.images.compactMap { image in
+                guard let bytes = backup.imageData[image.fileName] else { return nil }
+                var restored = image
+                if let local = localById[image.id] {
+                    restored.fileName = local.fileName
+                    try FileManager.default.createDirectory(at: imageDirectory, withIntermediateDirectories: true)
+                    try bytes.write(to: fileURL(for: local), options: .atomic)
+                } else {
+                    restored.fileName = try writeImage(bytes, suggestedName: image.fileName)
+                }
+                return restored
+            }
+            if let existingIndex {
+                let keptIds = Set(group.images.map(\.id))
+                for old in all[existingIndex].images where !keptIds.contains(old.id) {
+                    try? FileManager.default.removeItem(at: fileURL(for: old))
+                }
+                all[existingIndex] = group
+                updated += 1
+            } else {
+                all.append(group)
+                inserted += 1
+            }
+        }
+        if let defaultId = backup.groups.last(where: \.isDefault)?.id {
+            for index in all.indices { all[index].isDefault = all[index].id == defaultId }
+        }
+        try await store.save(all)
+        return (inserted, updated)
+    }
+
     // MARK: - Helpers
 
     private func mutate(_ id: String, _ change: (inout CoverGalleryGroup) -> Void) async throws {

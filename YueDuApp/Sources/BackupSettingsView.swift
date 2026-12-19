@@ -221,6 +221,11 @@ struct BackupSettingsView: View {
                 try await client.upload(path: BackupCategory.coverGallery.fileName, content: try jsonString(items, encoder))
                 summary.append("封面相册 \(items.count)")
             }
+            if categories.contains(.coverGalleryGroups) {
+                let backup = try await env.coverGalleryGroupStore.exportBackup()
+                try await client.upload(path: BackupCategory.coverGalleryGroups.fileName, content: try jsonString(backup, encoder))
+                summary.append("封面图集 \(backup.groups.count)")
+            }
             if categories.contains(.shelfGroups) {
                 let items = try await env.shelfGroupStore.all()
                 try await client.upload(path: BackupCategory.shelfGroups.fileName, content: try jsonString(items, encoder))
@@ -395,6 +400,18 @@ struct BackupSettingsView: View {
                     diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
                 ))
             }
+            if categories.contains(.coverGalleryGroups) {
+                let backup = try decoder.decode(
+                    CoverGalleryGroupStore.Backup.self,
+                    from: Data(try await client.download(path: BackupCategory.coverGalleryGroups.fileName).utf8)
+                )
+                plan.coverGalleryGroups = backup
+                let localIds = Set(try await env.coverGalleryGroupStore.groups().map(\.id))
+                previews.append(RestoreCategoryPreview(
+                    category: .coverGalleryGroups, remoteCount: backup.groups.count,
+                    diff: RestorePreviewCalculator.diff(remoteIds: backup.groups.map(\.id), localIds: localIds, style: .upsert)
+                ))
+            }
             if categories.contains(.coverGallery) {
                 let items = try decoder.decode(
                     [SavedCover].self, from: Data(try await client.download(path: BackupCategory.coverGallery.fileName).utf8)
@@ -462,6 +479,7 @@ struct BackupSettingsView: View {
             if categories.contains(.webSearchEngines) { bundle.webSearchEngines = try await env.webSearchEngineStore.all() }
             if categories.contains(.httpTTSEngines) { bundle.httpTTSEngines = try await env.httpTTSEngineStore.all() }
             if categories.contains(.coverGallery) { bundle.coverGallery = try await env.coverGalleryStore.all() }
+            if categories.contains(.coverGalleryGroups) { bundle.coverGalleryGroups = try await env.coverGalleryGroupStore.exportBackup() }
             if categories.contains(.shelfGroups) { bundle.shelfGroups = try await env.shelfGroupStore.all() }
             if categories.contains(.rssFavorites) { bundle.rssFavorites = try await env.rssFavoriteStore.all() }
 
@@ -608,6 +626,14 @@ struct BackupSettingsView: View {
                     diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
                 ))
             }
+            if let backup = bundle.coverGalleryGroups {
+                plan.coverGalleryGroups = backup
+                let localIds = Set(try await env.coverGalleryGroupStore.groups().map(\.id))
+                previews.append(RestoreCategoryPreview(
+                    category: .coverGalleryGroups, remoteCount: backup.groups.count,
+                    diff: RestorePreviewCalculator.diff(remoteIds: backup.groups.map(\.id), localIds: localIds, style: .upsert)
+                ))
+            }
             if let items = bundle.coverGallery {
                 plan.coverGallery = items
                 let localIds = Set(try await env.coverGalleryStore.all().map(\.id))
@@ -716,6 +742,10 @@ struct BackupSettingsView: View {
                 for item in items { try await env.coverGalleryStore.add(item) }
                 summary.append("封面相册 \(items.count)")
             }
+            if let backup = plan.coverGalleryGroups {
+                try await env.coverGalleryGroupStore.restore(backup)
+                summary.append("封面图集 \(backup.groups.count)")
+            }
             if let items = plan.shelfGroups {
                 // `ShelfGroupStore` has no bulk upsert -- `add` is already idempotent (a no-op if
                 // the name is already registered), so no need to pre-check against existing names.
@@ -765,6 +795,7 @@ private struct LocalBackupBundle: Codable {
     var coverGallery: [SavedCover]?
     var shelfGroups: [String]?
     var rssFavorites: [RssFavoriteArticle]?
+    var coverGalleryGroups: CoverGalleryGroupStore.Backup?
 }
 
 private struct RestorePlan: Identifiable {
@@ -785,6 +816,7 @@ private struct RestorePlan: Identifiable {
     var coverGallery: [SavedCover]?
     var shelfGroups: [String]?
     var rssFavorites: [RssFavoriteArticle]?
+    var coverGalleryGroups: CoverGalleryGroupStore.Backup?
     var previews: [RestoreCategoryPreview] = []
 }
 

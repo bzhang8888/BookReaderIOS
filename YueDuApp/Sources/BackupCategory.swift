@@ -19,6 +19,8 @@ enum BackupCategory: String, CaseIterable, Identifiable {
     /// project already made for e.g. reading position not being a distinct backup category of its
     /// own -- it rides along with `shelf`).
     case rssFavorites
+    /// Legado-style 封面图集 groups, image bytes included (base64 inside the JSON).
+    case coverGalleryGroups
 
     var id: String { rawValue }
 
@@ -40,6 +42,7 @@ enum BackupCategory: String, CaseIterable, Identifiable {
         case .coverGallery: return "封面相册"
         case .shelfGroups: return "书架分组"
         case .rssFavorites: return "RSS 收藏"
+        case .coverGalleryGroups: return "封面图集（含图片，体积较大）"
         }
     }
 
@@ -66,6 +69,7 @@ enum BackupCategory: String, CaseIterable, Identifiable {
         case .coverGallery: return "cover_gallery.json"
         case .shelfGroups: return "shelf_groups.json"
         case .rssFavorites: return "rss_favorites.json"
+        case .coverGalleryGroups: return "cover_gallery_groups.json"
         }
     }
 }
