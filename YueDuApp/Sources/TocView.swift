@@ -2,6 +2,7 @@ import SwiftUI
 import BookSourceModel
 import WebBookOrchestrator
 import NetworkClient
+import Persistence
 
 /// The standalone, full-screen chapter list reached from `BookDetailView` (distinct from
 /// `ReaderTocDrawerView`, the in-reader slide-in drawer, which already has its own search/bookmark
@@ -55,6 +56,12 @@ struct TocView: View {
     // reopen" bug without touching how chapters are identified anywhere else.
     @State private var isReversed = false
     @State private var downloadedIndices: Set<Int> = []
+    @State private var collapsedVolumes: Set<Int> = []
+    /// Purified titles, index-aligned with `chapters` -- computed once per load/toggle (see
+    /// `ReplaceRuleApplier.applyToTitles`), never per render.
+    @State private var purifiedTitles: [String]?
+    @AppStorage(TocDisplaySettings.showWordCountKey) private var showWordCount = true
+    @AppStorage(TocDisplaySettings.useReplaceForTitleKey) private var useReplaceForTitle = false
 
     private var reversedPreferenceKey: String { "toc.isReversed.\(bookUrl)" }
 
@@ -67,11 +74,30 @@ struct TocView: View {
         var id: String { chapter.id }
     }
 
+    private func displayTitle(_ index: Int) -> String {
+        if useReplaceForTitle, let purifiedTitles, purifiedTitles.indices.contains(index) { return purifiedTitles[index] }
+        return chapters[index].title
+    }
+
+    private var volumeFlags: [Bool] { chapters.map(\.isVolume) }
+
+    /// The volume header the current chapter sits under -- drawn highlighted, like Legado's TOC.
+    private var currentVolume: Int? {
+        guard let currentChapterIndex, chapters.indices.contains(currentChapterIndex) else { return nil }
+        return TocVolumeGrouping.owningVolumes(isVolume: volumeFlags)[currentChapterIndex]
+    }
+
     private var displayedChapters: [DisplayedChapter] {
-        var items = chapters.enumerated().map { DisplayedChapter(index: $0.offset, chapter: $0.element) }
         let trimmed = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            items = items.filter { $0.chapter.title.localizedCaseInsensitiveContains(trimmed) }
+        var items: [DisplayedChapter]
+        if trimmed.isEmpty {
+            // Collapsing only applies to the browsable list; a search shows every match.
+            items = TocVolumeGrouping.visiblePositions(isVolume: volumeFlags, collapsed: collapsedVolumes)
+                .map { DisplayedChapter(index: $0, chapter: chapters[$0]) }
+        } else {
+            items = chapters.indices
+                .filter { displayTitle($0).localizedCaseInsensitiveContains(trimmed) }
+                .map { DisplayedChapter(index: $0, chapter: chapters[$0]) }
         }
         if isReversed { items.reverse() }
         return items
@@ -137,8 +163,17 @@ struct TocView: View {
                         } label: {
                             Label("跳到底部", systemImage: "arrow.down.to.line")
                         }
+                        Divider()
+                        Toggle("显示章节字数", isOn: $showWordCount)
+                        Toggle("标题使用净化规则", isOn: $useReplaceForTitle)
+                        if TocVolumeGrouping.hasVolumes(volumeFlags) {
+                            Button(collapsedVolumes.isEmpty ? "折叠全部卷" : "展开全部卷") {
+                                collapsedVolumes = collapsedVolumes.isEmpty
+                                    ? Set(chapters.indices.filter { chapters[$0].isVolume }) : []
+                            }
+                        }
                     } label: {
-                        Image(systemName: "arrow.up.and.down")
+                        Image(systemName: "ellipsis.circle")
                     }
                 }
             }
@@ -148,9 +183,11 @@ struct TocView: View {
                     currentIndex: resumeChapterIndex ?? 0, bookTitle: bookTitle, bookAuthor: bookAuthor
                 )
             }
+            .onChange(of: useReplaceForTitle) { _, _ in Task { await refreshPurifiedTitles() } }
             .task {
                 isReversed = UserDefaults.standard.bool(forKey: reversedPreferenceKey)
                 await load()
+                await refreshPurifiedTitles()
                 // Same pattern `LocalReaderView` already uses for its own scroll-to-position:
                 // `List`/`ScrollViewReader` needs its rows to have actually laid out before
                 // `scrollTo` reliably lands, which `load()`'s `chapters` assignment alone doesn't
@@ -171,10 +208,26 @@ struct TocView: View {
     @ViewBuilder
     private func tocRow(_ item: DisplayedChapter) -> some View {
         if item.chapter.isVolume {
-            Text(item.chapter.title)
-                .font(.subheadline.bold())
-                .foregroundStyle(.secondary)
-                .id(item.index)
+            let isCurrent = item.index == currentVolume
+            Button {
+                if collapsedVolumes.contains(item.index) {
+                    collapsedVolumes.remove(item.index)
+                } else {
+                    collapsedVolumes.insert(item.index)
+                }
+            } label: {
+                HStack {
+                    Image(systemName: collapsedVolumes.contains(item.index) ? "chevron.right" : "chevron.down")
+                        .font(.caption)
+                    Text(displayTitle(item.index))
+                        .font(.subheadline.bold())
+                    Spacer()
+                }
+                .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .id(item.index)
         } else {
             NavigationLink {
                 BookOpenerView(
@@ -183,10 +236,15 @@ struct TocView: View {
                 )
             } label: {
                 HStack {
-                    Text(item.chapter.title)
+                    Text(displayTitle(item.index))
                         .fontWeight(item.index == currentChapterIndex ? .semibold : .regular)
                         .foregroundStyle(item.index == currentChapterIndex ? Color.accentColor : .primary)
                     Spacer(minLength: 8)
+                    if showWordCount, let wordCount = item.chapter.wordCount {
+                        Text(wordCount)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     // Real gap found comparing against Legado: `isVip`/`isPay` were already extracted
                     // into `BookChapter` (`TocService`) but never read by either TOC screen --
                     // Legado's own `ChapterListAdapter` shows a lock icon for `isVip && !isPay`
@@ -212,8 +270,21 @@ struct TocView: View {
         }
     }
 
+    private func refreshPurifiedTitles() async {
+        guard useReplaceForTitle, !chapters.isEmpty else { return }
+        let rules = (try? await env.replaceRuleStore.enabled()) ?? []
+        let titles = chapters.map(\.title)
+        let bookName = bookTitle
+        let sourceUrl = source.bookSourceUrl
+        purifiedTitles = await Task.detached(priority: .userInitiated) {
+            ReplaceRuleApplier.applyToTitles(rules, titles: titles, bookName: bookName, sourceUrl: sourceUrl)
+        }.value
+    }
+
     private func scrollToCurrent(proxy: ScrollViewProxy, animated: Bool = true) {
         guard let currentChapterIndex, chapters.indices.contains(currentChapterIndex) else { return }
+        // The current chapter may sit inside a collapsed volume; unfold it so there's a row to land on.
+        if let currentVolume { collapsedVolumes.remove(currentVolume) }
         if animated {
             withAnimation { proxy.scrollTo(currentChapterIndex, anchor: .center) }
         } else {

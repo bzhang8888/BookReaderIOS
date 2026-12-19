@@ -50,6 +50,42 @@ public enum ReplaceRuleApplier {
         return (result, matched)
     }
 
+    /// Title purification for a whole TOC at once (Legado's "标题使用替换规则",
+    /// `AppConfig.tocUiUseReplace`). Same rule filtering/ordering as `apply(..., textKind: .title)`,
+    /// but each regex is compiled once for the whole list instead of once per title -- a TOC can
+    /// have thousands of chapters.
+    public static func applyToTitles(
+        _ rules: [ReplaceRule], titles: [String], bookName: String, sourceUrl: String
+    ) -> [String] {
+        enum Step {
+            case regex(NSRegularExpression, String)
+            case literal(String, String)
+        }
+        let steps: [Step] = rules.sorted { $0.order < $1.order }.compactMap { rule in
+            guard rule.enabled, rule.scopeTitle, !rule.pattern.isEmpty,
+                  isInScope(rule, bookName: bookName, sourceUrl: sourceUrl) else { return nil }
+            if rule.isRegex {
+                return (try? NSRegularExpression(pattern: rule.pattern)).map { .regex($0, rule.replacement) }
+            }
+            return .literal(rule.pattern, rule.replacement)
+        }
+        guard !steps.isEmpty else { return titles }
+        return titles.map { title in
+            var result = title
+            for step in steps {
+                switch step {
+                case let .regex(regex, template):
+                    result = regex.stringByReplacingMatches(
+                        in: result, range: NSRange(result.startIndex..., in: result), withTemplate: template
+                    )
+                case let .literal(pattern, replacement):
+                    result = result.replacingOccurrences(of: pattern, with: replacement)
+                }
+            }
+            return result
+        }
+    }
+
     private static func appliesTo(_ textKind: TextKind, rule: ReplaceRule) -> Bool {
         switch textKind {
         case .title: return rule.scopeTitle

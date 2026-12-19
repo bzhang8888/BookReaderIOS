@@ -95,13 +95,17 @@ public enum TocService {
                 continue
             }
             let url = URLResolver.resolve(rawURL, against: baseURL)
-            let tag = try? RuleEngine.extractString(rule.updateTime ?? "", from: item)
+            let info = try? RuleEngine.extractString(rule.updateTime ?? "", from: item)
             let isVolume = (try? RuleEngine.extractString(rule.isVolume ?? "", from: item)).isTrueFlag()
             let isVip = (try? RuleEngine.extractString(rule.isVip ?? "", from: item)).isTrueFlag()
             let isPay = (try? RuleEngine.extractString(rule.isPay ?? "", from: item)).isTrueFlag()
+            // Legado packs an optional word count into the same `updateTime` info string
+            // ("2024-01-01 3256字"); split it out for the TOC's 字数 column, keep the rest as `tag`.
+            // A volume header's info is its own tag, never a word count.
+            let (wordCount, tag) = isVolume ? (nil, info) : ChapterWordCount.extract(fromInfo: info)
             chapters.append(BookChapter(
                 index: chapters.count, title: title, url: url,
-                isVolume: isVolume, isVip: isVip, isPay: isPay, tag: tag
+                isVolume: isVolume, isVip: isVip, isPay: isPay, tag: tag, wordCount: wordCount
             ))
         }
 

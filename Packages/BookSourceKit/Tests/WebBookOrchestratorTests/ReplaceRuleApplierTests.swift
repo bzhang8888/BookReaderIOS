@@ -158,3 +158,35 @@ final class ReplaceRuleApplierTests: XCTestCase {
         XCTAssertEqual(outcome.matchedRules.map(\.name), ["First", "Second"], "Second's own pattern 'b' only appears after First already ran")
     }
 }
+
+final class ReplaceRuleApplierTitleTests: XCTestCase {
+    func testApplyToTitlesUsesOnlyTitleScopedRulesInOrder() {
+        let rules = [
+            ReplaceRule(name: "去括号", pattern: #"[（(].*?[）)]"#, scopeTitle: true, scopeContent: false, order: 2),
+            ReplaceRule(name: "去前缀", pattern: "正文 ", isRegex: false, scopeTitle: true, order: 1),
+            ReplaceRule(name: "只管正文", pattern: "第", isRegex: false, scopeTitle: false, scopeContent: true),
+            ReplaceRule(name: "停用", pattern: "章", isRegex: false, scopeTitle: true, enabled: false)
+        ]
+        let titles = ["正文 第一章 开始（求月票）", "第二章 继续"]
+        XCTAssertEqual(
+            ReplaceRuleApplier.applyToTitles(rules, titles: titles, bookName: "书", sourceUrl: ""),
+            ["第一章 开始", "第二章 继续"]
+        )
+    }
+
+    func testApplyToTitlesMatchesSingleTitleApply() {
+        let rules = [ReplaceRule(name: "a", pattern: #"\s+"#, replacement: " ", scope: "书甲", scopeTitle: true)]
+        let titles = ["第一章   开始", "第二章\t继续"]
+        for bookName in ["书甲", "书乙"] {
+            XCTAssertEqual(
+                ReplaceRuleApplier.applyToTitles(rules, titles: titles, bookName: bookName, sourceUrl: ""),
+                titles.map { ReplaceRuleApplier.apply(rules, to: $0, bookName: bookName, sourceUrl: "", textKind: .title) }
+            )
+        }
+    }
+
+    func testBadRegexIsSkipped() {
+        let rules = [ReplaceRule(name: "bad", pattern: "(", scopeTitle: true)]
+        XCTAssertEqual(ReplaceRuleApplier.applyToTitles(rules, titles: ["x"], bookName: "", sourceUrl: ""), ["x"])
+    }
+}

@@ -29,6 +29,9 @@ struct ReaderTocDrawerView: View {
         /// matching doc comment for why this shows a lock icon.
         var isVip: Bool = false
         var isPay: Bool = false
+        /// "3256字"-style count: from the source's TOC info for network books, computed from the
+        /// chapter text for local books.
+        var wordCount: String? = nil
     }
 
     @Binding var isPresented: Bool
@@ -53,6 +56,9 @@ struct ReaderTocDrawerView: View {
     /// jumping to a bookmark saved mid-chapter (see `Bookmark.characterOffset`'s doc comment) lands
     /// on the actual spot instead of the chapter's first page.
     let onSelectChapter: (Int, Int?) -> Void
+    /// Runs the caller's title-scoped purification rules over every chapter title at once (see
+    /// `ReplaceRuleApplier.applyToTitles`); nil hides the "标题使用净化规则" toggle.
+    var purifyTitles: (([String]) async -> [String])? = nil
 
     @State private var selectedTab: Tab = .toc
     @State private var bookmarks: [Bookmark] = []
@@ -67,6 +73,10 @@ struct ReaderTocDrawerView: View {
     @State private var searchResults: [ChapterSearchMatch] = []
     @State private var isLoadingSearchChapters = true
     @State private var downloadedIndices: Set<Int>?
+    @State private var collapsedVolumes: Set<Int> = []
+    @State private var purifiedTitles: [String]?
+    @AppStorage(TocDisplaySettings.showWordCountKey) private var showWordCount = true
+    @AppStorage(TocDisplaySettings.useReplaceForTitleKey) private var useReplaceForTitle = false
 
     private enum Tab: String, CaseIterable, Identifiable {
         case toc, bookmark, search, purify
@@ -119,6 +129,46 @@ struct ReaderTocDrawerView: View {
             if let loadDownloadedIndices {
                 downloadedIndices = await loadDownloadedIndices()
             }
+            await refreshPurifiedTitles()
+        }
+        .onChange(of: useReplaceForTitle) { _, _ in Task { await refreshPurifiedTitles() } }
+    }
+
+    private func refreshPurifiedTitles() async {
+        // Re-run on every open: the chapter list can change underneath (换源 inside the reader).
+        guard useReplaceForTitle, let purifyTitles else { return }
+        purifiedTitles = await purifyTitles(chapters.map(\.title))
+    }
+
+    private func displayTitle(at position: Int) -> String {
+        if useReplaceForTitle, let purifiedTitles, purifiedTitles.indices.contains(position) { return purifiedTitles[position] }
+        return chapters[position].title
+    }
+
+    private var volumeFlags: [Bool] { chapters.map(\.isVolume) }
+
+    private var currentVolumePosition: Int? {
+        guard let position = chapters.firstIndex(where: { $0.id == currentIndex }) else { return nil }
+        return TocVolumeGrouping.owningVolumes(isVolume: volumeFlags)[position]
+    }
+
+    private var tocSettingsMenu: some View {
+        Menu {
+            Toggle("显示章节字数", isOn: $showWordCount)
+            if purifyTitles != nil {
+                Toggle("标题使用净化规则", isOn: $useReplaceForTitle)
+            }
+            if TocVolumeGrouping.hasVolumes(volumeFlags) {
+                Button(collapsedVolumes.isEmpty ? "折叠全部卷" : "展开全部卷") {
+                    collapsedVolumes = collapsedVolumes.isEmpty
+                        ? Set(chapters.indices.filter { chapters[$0].isVolume }) : []
+                }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.caption)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
         }
     }
 
@@ -137,6 +187,9 @@ struct ReaderTocDrawerView: View {
                 }
                 .buttonStyle(.plain)
             }
+            if selectedTab == .toc {
+                tocSettingsMenu
+            }
         }
         .padding(.top, 44)
     }
@@ -153,17 +206,31 @@ struct ReaderTocDrawerView: View {
 
     private var tocList: some View {
         ScrollViewReader { proxy in
-            List(chapters) { item in
-                // Real bug found comparing against Legado: a volume/section header row used to be a
-                // plain `Button` identical to a real chapter -- tapping it navigated into the reader
-                // on a synthetic "chapter" whose body is just the volume's own title. Legado never
-                // lets a volume be "opened" this way; rendering it as plain non-navigable text is the
-                // minimal fix -- full collapse/expand grouping is a separate, larger feature.
+            List(TocVolumeGrouping.visiblePositions(isVolume: volumeFlags, collapsed: collapsedVolumes), id: \.self) { position in
+                let item = chapters[position]
+                // A volume header never opens as a chapter (Legado doesn't allow it either); tapping
+                // it folds/unfolds the chapters under it, and the volume holding the current chapter
+                // is highlighted.
                 if item.isVolume {
-                    Text(item.title)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.secondary)
-                        .id(item.id)
+                    Button {
+                        if collapsedVolumes.contains(position) {
+                            collapsedVolumes.remove(position)
+                        } else {
+                            collapsedVolumes.insert(position)
+                        }
+                    } label: {
+                        HStack {
+                            Image(systemName: collapsedVolumes.contains(position) ? "chevron.right" : "chevron.down")
+                                .font(.caption)
+                            Text(displayTitle(at: position))
+                                .font(.subheadline.bold())
+                            Spacer()
+                        }
+                        .foregroundStyle(position == currentVolumePosition ? Color.accentColor : Color.secondary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .id(item.id)
                 } else {
                     Button {
                         onSelectChapter(item.id, nil)
@@ -174,10 +241,15 @@ struct ReaderTocDrawerView: View {
                         // given the plain `HStack` layout) instead of wrapping to a second line the
                         // way the reference app shows it.
                         HStack(alignment: .top) {
-                            Text(item.title)
+                            Text(displayTitle(at: position))
                                 .foregroundStyle(chapterTextColor(for: item.id))
                                 .fontWeight(item.id == currentIndex ? .semibold : .regular)
                             Spacer(minLength: 8)
+                            if showWordCount, let wordCount = item.wordCount, !wordCount.isEmpty {
+                                Text(wordCount)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                             // Real gap found comparing against Legado: same VIP-lock gap as
                             // `TocView.tocRow` -- see its matching doc comment.
                             if item.isVip && !item.isPay {

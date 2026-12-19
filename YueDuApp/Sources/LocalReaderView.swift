@@ -47,6 +47,7 @@ struct LocalReaderView: View {
     // long-pressed paragraph's chapter with, so there's no `isCurrentChapter`-style gating needed.
     @State private var paragraphMenuText = ""
     @State private var isShowingReplaceRuleSeed = false
+    @State private var tocWordCounts: [String] = []
     @State private var isShowingParagraphShareSheet = false
     @State private var isShowingToc = false
     @State private var isBrightnessVisible = false
@@ -478,7 +479,12 @@ struct LocalReaderView: View {
         .overlay {
             ReaderTocDrawerView(
                 isPresented: $isShowingToc,
-                chapters: book.chapters.indices.map { ReaderTocDrawerView.ChapterItem(id: $0, title: book.chapters[$0].title) },
+                chapters: book.chapters.indices.map {
+                    ReaderTocDrawerView.ChapterItem(
+                        id: $0, title: book.chapters[$0].title,
+                        wordCount: tocWordCounts.indices.contains($0) ? tocWordCounts[$0] : nil
+                    )
+                },
                 currentIndex: currentIndex,
                 bookIdentifier: book.id,
                 bookmarkStore: env.bookmarkStore,
@@ -489,8 +495,23 @@ struct LocalReaderView: View {
                 onSelectChapter: { index, offset in
                     if let offset, offset > 0 { pendingResumeCharacterOffset = offset }
                     goTo(index)
+                },
+                purifyTitles: { titles in
+                    let rules = (try? await env.replaceRuleStore.enabled()) ?? []
+                    let bookName = book.title
+                    return await Task.detached(priority: .userInitiated) {
+                        ReplaceRuleApplier.applyToTitles(rules, titles: titles, bookName: bookName, sourceUrl: "")
+                    }.value
                 }
             )
+        }
+        // Counted once per open, off the main actor: `String.count` walks the whole text, so doing
+        // it inside `body` for every chapter would re-scan the entire book on every render.
+        .task {
+            let texts = book.chapters.map(\.text)
+            tocWordCounts = await Task.detached(priority: .utility) {
+                texts.map { ChapterWordCount.format(characterCount: $0.count) }
+            }.value
         }
         .sheet(isPresented: $isShowingStyleSheet) {
             LocalReaderStyleSheet()

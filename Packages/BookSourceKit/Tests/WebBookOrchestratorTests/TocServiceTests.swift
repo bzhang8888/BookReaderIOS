@@ -37,6 +37,21 @@ final class TocServiceTests: XCTestCase {
         XCTAssertEqual(chapters.map(\.index), [0, 1])
     }
 
+    func testWordCountIsSplitOutOfTheUpdateInfoTag() async throws {
+        let html = """
+        <div class="toc">
+          <li><a href="/c/1" data-tag="2024-01-01 3256字">Chapter 1</a></li>
+          <li><a href="/c/2" data-tag="刚刚更新">Chapter 2</a></li>
+        </div>
+        """
+        let client = StubHTTPClient(responses: ["https://example.com/toc": html])
+        let chapters = try await TocService.fetchChapterList(
+            source: makeSource(), tocURL: "https://example.com/toc", httpClient: client
+        )
+        XCTAssertEqual(chapters.map(\.wordCount), ["3256字", nil])
+        XCTAssertEqual(chapters.map(\.tag), ["2024-01-01", "刚刚更新"])
+    }
+
     // MARK: - Exactly one next-page URL: serial "follow the link" pagination
 
     func testSerialPaginationFollowsSingleNextLinkAcrossThreePages() async throws {

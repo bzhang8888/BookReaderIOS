@@ -839,7 +839,9 @@ struct ReaderView: View {
             ReaderTocDrawerView(
                 isPresented: $isShowingToc,
                 chapters: chapters.map {
-                    ReaderTocDrawerView.ChapterItem(id: $0.index, title: $0.title, isVolume: $0.isVolume, isVip: $0.isVip, isPay: $0.isPay)
+                    ReaderTocDrawerView.ChapterItem(
+                        id: $0.index, title: $0.title, isVolume: $0.isVolume, isVip: $0.isVip, isPay: $0.isPay, wordCount: $0.wordCount
+                    )
                 },
                 currentIndex: currentIndex,
                 bookIdentifier: bookUrl,
@@ -851,6 +853,14 @@ struct ReaderView: View {
                 onSelectChapter: { index, offset in
                     if let offset, offset > 0 { pendingResumeCharacterOffset = offset }
                     goTo(index)
+                },
+                purifyTitles: { titles in
+                    let rules = (try? await env.replaceRuleStore.enabled()) ?? []
+                    let bookName = bookTitle
+                    let sourceUrl = source.bookSourceUrl
+                    return await Task.detached(priority: .userInitiated) {
+                        ReplaceRuleApplier.applyToTitles(rules, titles: titles, bookName: bookName, sourceUrl: sourceUrl)
+                    }.value
                 }
             )
         }

@@ -61,11 +61,11 @@
 
 ### 目录 TOC
 - [ ] 书签 tab（含搜索/筛选/导出）
-- [ ] 卷/分卷折叠展示，带当前卷高亮
+- [x] 卷/分卷折叠展示，带当前卷高亮 —— `TocView`/`ReaderTocDrawerView`（点卷名折叠/展开，菜单里"折叠/展开全部卷"，当前章所在的卷高亮；跳到当前章时自动展开所在卷）；`TocVolumeGrouping`（包里，有单元测试）
 - [ ] 拆分长章节开关
-- [ ] 章节字数显示（数据层也没提取）—— `BookChapter.swift:3-30`
+- [x] 章节字数显示 —— `BookChapter.wordCount`，`TocService` 用 Legado 的 `wordCountRegex` 从目录信息里拆出字数（`ChapterWordCount`，有单元测试）；本地书籍按正文长度计算；目录和抽屉里"显示章节字数"开关
 - [x] VIP/付费章节锁图标（数据已取未渲染）—— `BookChapter.swift:8-9`, `TocService.swift:100-101`
-- [ ] 标题净化规则应用开关
+- [x] 标题净化规则应用开关 —— 目录和抽屉菜单"标题使用净化规则"（Legado `tocUiUseReplace`，仅影响目录显示）；`ReplaceRuleApplier.applyToTitles` 一次编译正则批量处理，后台计算并缓存
 - [x] 跳到顶部/底部
 - [x] 当前章节位置读数
 

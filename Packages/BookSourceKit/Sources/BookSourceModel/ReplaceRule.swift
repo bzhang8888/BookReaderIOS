@@ -28,12 +28,9 @@ public struct ReplaceRule: Codable, Equatable, Identifiable, Sendable {
     /// Same substring-containment semantics as `scope`, but subtractive: a match here vetoes the
     /// rule regardless of `scope`.
     public var excludeScope: String?
-    /// Whether this rule fires against a chapter's title text. Modeled for round-trip fidelity with
-    /// real Legado rule files and enforced by `ReplaceRuleApplier`'s `textKind` parameter, but no
-    /// call site in this app actually purifies chapter *titles* yet (only content) -- titles are
-    /// read by several other places (TOC lists, bookmarks, reading-progress display) that would all
-    /// need to agree on using the purified version, a broader consistency change than this field's
-    /// own modeling. Defaults `false`, matching that current reality.
+    /// Whether this rule fires against a chapter's title text. Used by the TOC's "标题使用净化规则"
+    /// toggle (Legado's `tocUiUseReplace`, via `ReplaceRuleApplier.applyToTitles`) -- display only:
+    /// stored titles, bookmarks and reading-progress text keep the raw title. Defaults `false`.
     public var scopeTitle: Bool
     /// Defaults `true` -- every existing call site in this app already always purifies chapter
     /// content, so this default preserves that behavior unchanged for rules that predate this field.
