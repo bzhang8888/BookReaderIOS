@@ -74,6 +74,8 @@ struct ReaderTocDrawerView: View {
     @State private var isLoadingSearchChapters = true
     @State private var downloadedIndices: Set<Int>?
     @State private var collapsedVolumes: Set<Int> = []
+    @State private var bookmarkKeyword = ""
+    @State private var bookmarkExportURL: URL?
     @State private var purifiedTitles: [String]?
     @AppStorage(TocDisplaySettings.showWordCountKey) private var showWordCount = true
     @AppStorage(TocDisplaySettings.useReplaceForTitleKey) private var useReplaceForTitle = false
@@ -288,12 +290,35 @@ struct ReaderTocDrawerView: View {
         return .primary
     }
 
+    private var filteredBookmarks: [Bookmark] {
+        bookmarks.filter { $0.matches(keyword: bookmarkKeyword) }
+    }
+
+    /// Legado's TOC 书签 tab: searchable, exportable. Export writes this book's bookmarks only, in the
+    /// same Markdown format as the all-bookmarks screen (`BookmarkExporter`).
     private var bookmarkList: some View {
-        Group {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索书签", text: $bookmarkKeyword)
+                    .textFieldStyle(.plain)
+                Button {
+                    exportBookmarks()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .disabled(bookmarks.isEmpty)
+            }
+            .padding(8)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            .padding([.horizontal, .top], 8)
+
             if bookmarks.isEmpty {
                 ContentUnavailableView("还没有书签", systemImage: "bookmark")
+            } else if filteredBookmarks.isEmpty {
+                ContentUnavailableView.search(text: bookmarkKeyword)
             } else {
-                List(bookmarks) { bookmark in
+                List(filteredBookmarks) { bookmark in
                     Button {
                         onSelectChapter(bookmark.chapterIndex, bookmark.characterOffset)
                         isPresented = false
@@ -302,6 +327,9 @@ struct ReaderTocDrawerView: View {
                             Text(bookmark.chapterTitle).lineLimit(1)
                             if let excerpt = bookmark.excerpt, !excerpt.isEmpty {
                                 Text(excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            if let note = bookmark.note, !note.isEmpty {
+                                Text(note).font(.caption).foregroundStyle(.blue).lineLimit(2)
                             }
                             Text(bookmark.createdAt, style: .date)
                                 .font(.caption2)
@@ -313,6 +341,18 @@ struct ReaderTocDrawerView: View {
                 .listStyle(.plain)
             }
         }
+        .sheet(isPresented: Binding(get: { bookmarkExportURL != nil }, set: { if !$0 { bookmarkExportURL = nil } })) {
+            if let bookmarkExportURL {
+                ShareSheet(items: [bookmarkExportURL])
+            }
+        }
+    }
+
+    private func exportBookmarks() {
+        let fileName = TxtExporter.sanitizedFileName(bookmarks.first?.bookTitle ?? "书签") + "-书签.md"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        guard (try? BookmarkExporter.markdown(bookmarks).write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        bookmarkExportURL = url
     }
 
     private var isSearchPatternInvalid: Bool {

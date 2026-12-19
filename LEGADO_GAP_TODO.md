@@ -60,9 +60,9 @@
 - [x] 置顶书籍 —— `ShelfBook.pinnedAt` + `ShelfStore.setPinned`；`[ShelfBook].pinnedFirst()`（`ShelfBook+Pinning.swift`，有单元测试）；`ShelfView`（行"…"菜单 + 左滑"置顶/取消置顶"、书名前图钉图标、任何排序/分组下置顶书都排最前）；`BookDetailView`"..."菜单入口。顺带修复书架上换源（行菜单/左滑/批量）会丢失分组、自动更新开关、自定义书名/作者/简介和置顶状态的问题
 
 ### 目录 TOC
-- [ ] 书签 tab（含搜索/筛选/导出）
+- [x] 书签 tab（含搜索/筛选/导出）—— `TocView` 新增"目录 | 书签"切换（搜索框作用于当前 tab，点书签直接打开到书签位置，导出本书书签为 Markdown）；阅读器目录抽屉的书签 tab 加搜索框、导出按钮、显示备注；搜索/导出逻辑抽到包里的 `Bookmark.matches(keyword:)`/`BookmarkExporter`（有单元测试），全局书签页也改用它
 - [x] 卷/分卷折叠展示，带当前卷高亮 —— `TocView`/`ReaderTocDrawerView`（点卷名折叠/展开，菜单里"折叠/展开全部卷"，当前章所在的卷高亮；跳到当前章时自动展开所在卷）；`TocVolumeGrouping`（包里，有单元测试）
-- [ ] 拆分长章节开关
+- [x] 拆分长章节开关 —— 导入预览里的"拆分超长章节"（实时预览，记住选择，批量导入也用它）；`LongChapterSplitter`（包里，有单元测试：超过 3 万字的章节在换行处切成约 1 万字一段，标题加 (1)(2)…，对应 Legado `splitLongChapter`）。跟 Legado 不同的是只能在导入时选：本地书库不保存原始文件，导入后没法"取消拆分"
 - [x] 章节字数显示 —— `BookChapter.wordCount`，`TocService` 用 Legado 的 `wordCountRegex` 从目录信息里拆出字数（`ChapterWordCount`，有单元测试）；本地书籍按正文长度计算；目录和抽屉里"显示章节字数"开关
 - [x] VIP/付费章节锁图标（数据已取未渲染）—— `BookChapter.swift:8-9`, `TocService.swift:100-101`
 - [x] 标题净化规则应用开关 —— 目录和抽屉菜单"标题使用净化规则"（Legado `tocUiUseReplace`，仅影响目录显示）；`ReplaceRuleApplier.applyToTitles` 一次编译正则批量处理，后台计算并缓存

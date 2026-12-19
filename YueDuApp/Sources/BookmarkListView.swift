@@ -25,14 +25,7 @@ struct BookmarkListView: View {
     @State private var searchKeyword = ""
 
     private var displayedBookmarks: [Bookmark] {
-        let trimmed = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return bookmarks }
-        return bookmarks.filter {
-            $0.bookTitle.localizedCaseInsensitiveContains(trimmed)
-                || $0.chapterTitle.localizedCaseInsensitiveContains(trimmed)
-                || ($0.excerpt?.localizedCaseInsensitiveContains(trimmed) ?? false)
-                || ($0.note?.localizedCaseInsensitiveContains(trimmed) ?? false)
-        }
+        bookmarks.filter { $0.matches(keyword: searchKeyword) }
     }
 
     var body: some View {
@@ -132,25 +125,11 @@ struct BookmarkListView: View {
     }
 
     private func exportMarkdown() {
-        var lines = ["# 书签\n"]
-        for (bookTitle, group) in Dictionary(grouping: bookmarks, by: \.bookTitle).sorted(by: { $0.key < $1.key }) {
-            lines.append("## \(bookTitle)\n")
-            for bookmark in group.sorted(by: { $0.chapterIndex < $1.chapterIndex }) {
-                var line = "- \(bookmark.chapterTitle)"
-                if let excerpt = bookmark.excerpt, !excerpt.isEmpty { line += "：\(excerpt)" }
-                if let note = bookmark.note, !note.isEmpty { line += " —— \(note)" }
-                lines.append(line)
-            }
-            lines.append("")
-        }
-        writeAndShare(content: lines.joined(separator: "\n"), fileName: "书签.md")
+        writeAndShare(content: BookmarkExporter.markdown(bookmarks), fileName: "书签.md")
     }
 
     private func exportJSON() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(bookmarks), let json = String(data: data, encoding: .utf8) else { return }
+        guard let json = BookmarkExporter.json(bookmarks) else { return }
         writeAndShare(content: json, fileName: "书签.json")
     }
 

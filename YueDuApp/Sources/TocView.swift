@@ -62,6 +62,20 @@ struct TocView: View {
     @State private var purifiedTitles: [String]?
     @AppStorage(TocDisplaySettings.showWordCountKey) private var showWordCount = true
     @AppStorage(TocDisplaySettings.useReplaceForTitleKey) private var useReplaceForTitle = false
+    /// Legado's TOC screen has two tabs, 目录 and 书签, sharing one search box.
+    @State private var tab: TocTab = .chapters
+    @State private var bookmarks: [Bookmark] = []
+    @State private var bookmarkExportURL: URL?
+
+    private enum TocTab: String, CaseIterable, Identifiable {
+        case chapters, bookmarks
+        var id: String { rawValue }
+        var title: String { self == .chapters ? "目录" : "书签" }
+    }
+
+    private var displayedBookmarks: [Bookmark] {
+        bookmarks.filter { $0.matches(keyword: searchKeyword) }
+    }
 
     private var reversedPreferenceKey: String { "toc.isReversed.\(bookUrl)" }
 
@@ -105,19 +119,33 @@ struct TocView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            List(displayedChapters) { item in
-                tocRow(item)
+            List {
+                if tab == .chapters {
+                    ForEach(displayedChapters) { item in
+                        tocRow(item)
+                    }
+                } else {
+                    ForEach(displayedBookmarks) { bookmark in
+                        bookmarkRow(bookmark)
+                    }
+                }
             }
-            .searchable(text: $searchKeyword, prompt: "搜索章节")
-            .overlay {
-                if isLoading {
-                    ProgressView()
-                } else if let errorMessage {
-                    ContentUnavailableView("加载失败", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
-                } else if chapters.isEmpty {
-                    ContentUnavailableView("没有章节", systemImage: "list.bullet")
-                } else if displayedChapters.isEmpty {
-                    ContentUnavailableView.search(text: searchKeyword)
+            .searchable(text: $searchKeyword, prompt: tab == .chapters ? "搜索章节" : "搜索书签")
+            .overlay { listOverlay }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("", selection: $tab) {
+                    ForEach(TocTab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(.bar)
+            }
+            .sheet(isPresented: Binding(get: { bookmarkExportURL != nil }, set: { if !$0 { bookmarkExportURL = nil } })) {
+                if let bookmarkExportURL {
+                    ShareSheet(items: [bookmarkExportURL])
                 }
             }
             // Real gap found comparing against Legado: the real TOC screen always shows a bottom info
@@ -135,6 +163,16 @@ struct TocView: View {
             .navigationTitle("目录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if tab == .bookmarks {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            exportBookmarks()
+                        } label: {
+                            Label("导出书签", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(bookmarks.isEmpty)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         isReversed.toggle()
@@ -184,8 +222,11 @@ struct TocView: View {
                 )
             }
             .onChange(of: useReplaceForTitle) { _, _ in Task { await refreshPurifiedTitles() } }
+            .onChange(of: tab) { _, _ in searchKeyword = "" }
             .task {
                 isReversed = UserDefaults.standard.bool(forKey: reversedPreferenceKey)
+                bookmarks = ((try? await env.bookmarkStore.bookmarks(bookIdentifier: bookUrl)) ?? [])
+                    .sorted { ($0.chapterIndex, $0.characterOffset ?? 0) < ($1.chapterIndex, $1.characterOffset ?? 0) }
                 await load()
                 await refreshPurifiedTitles()
                 // Same pattern `LocalReaderView` already uses for its own scroll-to-position:
@@ -268,6 +309,59 @@ struct TocView: View {
             }
             .id(item.index)
         }
+    }
+
+    @ViewBuilder
+    private var listOverlay: some View {
+        if tab == .bookmarks {
+            if bookmarks.isEmpty {
+                ContentUnavailableView("还没有书签", systemImage: "bookmark", description: Text("在阅读器里点书签图标，把当前位置存下来"))
+            } else if displayedBookmarks.isEmpty {
+                ContentUnavailableView.search(text: searchKeyword)
+            }
+        } else if isLoading {
+            ProgressView()
+        } else if let errorMessage {
+            ContentUnavailableView("加载失败", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
+        } else if chapters.isEmpty {
+            ContentUnavailableView("没有章节", systemImage: "list.bullet")
+        } else if displayedChapters.isEmpty {
+            ContentUnavailableView.search(text: searchKeyword)
+        }
+    }
+
+    /// Opens the reader at the bookmark's exact spot (chapter + character offset), like tapping a
+    /// bookmark in the reader's own drawer.
+    @ViewBuilder
+    private func bookmarkRow(_ bookmark: Bookmark) -> some View {
+        if chapters.isEmpty {
+            Text(bookmark.chapterTitle).foregroundStyle(.secondary)
+        } else {
+            NavigationLink {
+                BookOpenerView(
+                    source: source, bookUrl: bookUrl, tocUrl: tocURL, chapters: chapters,
+                    currentIndex: min(bookmark.chapterIndex, chapters.count - 1),
+                    bookTitle: bookTitle, bookAuthor: bookAuthor, resumeCharacterOffset: bookmark.characterOffset ?? 0
+                )
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bookmark.chapterTitle).lineLimit(1)
+                    if let excerpt = bookmark.excerpt, !excerpt.isEmpty {
+                        Text(excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    if let note = bookmark.note, !note.isEmpty {
+                        Text(note).font(.caption).foregroundStyle(.blue).lineLimit(2)
+                    }
+                }
+            }
+        }
+    }
+
+    private func exportBookmarks() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(TxtExporter.sanitizedFileName(bookTitle) + "-书签.md")
+        guard (try? BookmarkExporter.markdown(bookmarks).write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        bookmarkExportURL = url
     }
 
     private func refreshPurifiedTitles() async {
