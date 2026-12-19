@@ -112,4 +112,55 @@ final class LocalBookStoreTests: XCTestCase {
         XCTAssertEqual(all.first?.title, "本地小说")
         XCTAssertNil(all.first?.lastReadCharacterOffset)
     }
+
+    // MARK: - Progress kept out of the book-text file
+
+    func testUpdateProgressDoesNotRewriteTheBookTextFile() async throws {
+        let url = tempFileURL()
+        let store = LocalBookStore(fileURL: url)
+        try await store.add(sampleBook())
+        let before = try Data(contentsOf: url)
+
+        try await store.updateProgress(id: "book-1", chapterIndex: 1, characterOffset: 42)
+
+        XCTAssertEqual(try Data(contentsOf: url), before)
+        let progressFile = url.deletingLastPathComponent().appendingPathComponent("local_books_progress.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: progressFile.path))
+        let book = try await store.all().first
+        XCTAssertEqual(book?.lastReadChapterIndex, 1)
+        XCTAssertEqual(book?.lastReadCharacterOffset, 42)
+        XCTAssertNotNil(book?.lastReadAt)
+    }
+
+    func testLegacyProgressInTheBookFileStillReadsUntilNewProgressIsSaved() async throws {
+        let store = LocalBookStore(fileURL: tempFileURL())
+        var legacy = sampleBook()
+        legacy.lastReadChapterIndex = 1
+        legacy.lastReadCharacterOffset = 7
+        try await store.add(legacy)
+        var all = try await store.all()
+        XCTAssertEqual(all.first?.lastReadChapterIndex, 1)
+        XCTAssertEqual(all.first?.lastReadCharacterOffset, 7)
+
+        try await store.updateProgress(id: "book-1", chapterIndex: 0, characterOffset: 3)
+        all = try await store.all()
+        XCTAssertEqual(all.first?.lastReadChapterIndex, 0)
+        XCTAssertEqual(all.first?.lastReadCharacterOffset, 3)
+    }
+
+    func testRemoveAndReplaceClearSavedProgress() async throws {
+        let store = LocalBookStore(fileURL: tempFileURL())
+        try await store.add(sampleBook(id: "a"))
+        try await store.updateProgress(id: "a", chapterIndex: 1, characterOffset: 5)
+        try await store.replaceContent(id: "a", title: "新", chapters: [LocalChapter(title: "一", text: "文")])
+        let afterReplace = try await store.all()
+        XCTAssertNil(afterReplace.first?.lastReadChapterIndex)
+
+        try await store.updateProgress(id: "a", chapterIndex: 0, characterOffset: 1)
+        try await store.remove(id: "a")
+        // Re-adding a book under the same id must not resurrect the deleted book's position.
+        try await store.add(sampleBook(id: "a"))
+        let afterReAdd = try await store.all()
+        XCTAssertNil(afterReAdd.first?.lastReadChapterIndex)
+    }
 }

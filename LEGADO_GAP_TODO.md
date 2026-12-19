@@ -109,7 +109,7 @@
 ## P3 · 工作量较大 / 建议先用 CI 验证 / 需要真机（6 项）
 
 - [ ] **[净化规则] 正则超时保护（ReDoS 防护）** —— 设计需谨慎。`ReplaceRuleApplier.swift`
-- [ ] **[本地书籍] 本地书库每次翻页都整份重写 JSON** —— 性能问题，随书库增长越来越慢。`LocalBookStore.swift:14-38`, `LocalReaderView.swift:449,694`
+- [x] **[本地书籍] 本地书库每次翻页都整份重写 JSON** —— `LocalBookStore`：阅读进度改存独立的小文件 `local_books_progress.json`，翻页只写它；`all()` 读取时合并回去（对外接口不变，备份照常带进度），旧版存在书库文件里的进度在写入新进度前继续生效；删除/替换内容时清掉对应进度
 - [ ] **[应用锁] 切后台生成多任务预览截图的时间窗口疑似有泄露风险** —— 需要真机验证。`RootView.swift:116-119`
 - [ ] **[封面相册] 跟 Legado 真正的封面相册功能差距较大**（多组管理+ZIP导入导出+默认图池）—— `CoverGalleryManagementView.swift`
 - [ ] **[书源管理] 批量导入缺少预览/勾选界面** —— `SourceLibraryView.swift:337-370`, `SourceSubscriptionListView.swift:150-163`
