@@ -344,21 +344,20 @@ struct ShelfView: View {
                 Label("书单导入/导出", systemImage: "square.and.arrow.up.on.square")
             }
         }
-        ToolbarItem(placement: .primaryAction) {
+        // One group, not three separate `ToolbarItem`s: `ToolbarContentBuilder` takes at most 10
+        // children, and this builder already sits at that limit (the 11th item broke the device
+        // build -- "extra argument in call" -- which Windows-side `swift test` can't catch).
+        ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 isShowingAddByUrl = true
             } label: {
                 Label("添加网址", systemImage: "link.badge.plus")
             }
-        }
-        ToolbarItem(placement: .primaryAction) {
             Button {
                 isShowingDisplaySettings = true
             } label: {
                 Label("书架显示设置", systemImage: "slider.horizontal.3")
             }
-        }
-        ToolbarItem(placement: .primaryAction) {
             Menu {
                 ForEach(ShelfSortOption.allCases) { option in
                     Button {
