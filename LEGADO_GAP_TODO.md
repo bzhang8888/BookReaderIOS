@@ -102,7 +102,7 @@
 - [x] UTF-16 编码自动检测 —— `CharsetDetector.swift:46-77`
 - [x] 重复导入检测 —— `LocalBookListView.swift:186-206`（按标题去重，命中则原地替换内容并保留 id/书签，而不是产生重复条目）
 - [x] 多文件批量导入 —— `LocalBookListView.swift:94-96`（`allowsMultipleSelection`，逐文件独立 try/catch，失败互不影响）
-- [ ] 导入结果预览界面
+- [x] 导入结果预览界面 —— `LocalImportPreviewView.swift`（单个文件导入时先预览：可改书名、格式、同名书会被替换的提示、章节数/总字数/最长一章、分章疑似出错的警告、完整目录；TXT 可当场切换分章规则重新分章）。`ChapterSplitSummary`（包里，有单元测试）。多文件批量导入仍直接导入
 
 ---
 

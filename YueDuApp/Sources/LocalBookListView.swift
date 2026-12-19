@@ -18,6 +18,8 @@ struct LocalBookListView: View {
     @State private var exportURL: URL?
     @State private var isShowingExportSheet = false
     @State private var exportTarget: LocalBook?
+    @State private var pendingImport: PendingLocalImport?
+    @State private var previewSplitRules: [TxtSplitRule] = []
     @AppStorage(ReaderSettingsKey.localImportCharset) private var localImportCharset: LocalImportCharset = .auto
 
     var body: some View {
@@ -107,6 +109,18 @@ struct LocalBookListView: View {
                 ShareSheet(items: [exportURL])
             }
         }
+        .sheet(item: $pendingImport) { pending in
+            LocalImportPreviewView(
+                pending: pending, splitRules: previewSplitRules, existingTitles: Set(books.map(\.title))
+            ) { title, chapters in
+                do {
+                    try await saveImported(title: title, chapters: chapters)
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+                await reload()
+            }
+        }
         .confirmationDialog(
             "导出格式", isPresented: Binding(get: { exportTarget != nil }, set: { if !$0 { exportTarget = nil } }),
             presenting: exportTarget
@@ -175,6 +189,17 @@ struct LocalBookListView: View {
         defer { isImporting = false }
         do {
             let urls = try result.get()
+            // A single file gets the preview screen; a multi-file batch imports straight away
+            // (previewing each one in turn would turn one picker action into N confirmations).
+            if urls.count == 1, let url = urls.first {
+                do {
+                    previewSplitRules = (try? await env.txtSplitRuleStore.enabled()) ?? []
+                    pendingImport = try await loadImport(url)
+                } catch {
+                    errorMessage = "\(url.lastPathComponent): \(error.localizedDescription)"
+                }
+                return
+            }
             var failures: [String] = []
             for url in urls {
                 do {
@@ -197,15 +222,30 @@ struct LocalBookListView: View {
     /// always-`add` behavior which silently produced a second, fully duplicate entry with orphaned
     /// bookmarks still pointing at the abandoned original.
     private func importSingleFile(_ url: URL) async throws {
+        let pending = try await loadImport(url)
+        try await saveImported(title: pending.title, chapters: pending.chapters)
+    }
+
+    /// Reads and parses a picked file without saving anything -- the preview screen shows this,
+    /// and batch import saves it directly.
+    private func loadImport(_ url: URL) async throws -> PendingLocalImport {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
         let fileTitle = url.deletingPathExtension().lastPathComponent
+        let fileExtension = url.pathExtension.lowercased()
         let patterns = ((try? await env.txtSplitRuleStore.enabled()) ?? []).map(\.pattern)
-        let (title, split) = try await parseImportedFile(
-            data: data, fileExtension: url.pathExtension.lowercased(), fileTitle: fileTitle, splitRules: patterns
+        let parsed = try await parseImportedFile(
+            data: data, fileExtension: fileExtension, fileTitle: fileTitle, splitRules: patterns
         )
-        guard !split.isEmpty else { throw LocalImportError.emptyFile }
+        guard !parsed.chapters.isEmpty else { throw LocalImportError.emptyFile }
+        return PendingLocalImport(
+            title: parsed.title, chapters: parsed.chapters,
+            formatLabel: fileExtension.isEmpty ? "TXT" : fileExtension.uppercased(), rawText: parsed.rawText
+        )
+    }
+
+    private func saveImported(title: String, chapters split: [TxtChapterSplitter.Chapter]) async throws {
         let chapters = split.map { LocalChapter(title: $0.title, text: $0.text) }
         if let existing = books.first(where: { $0.title == title }) {
             try await env.localBookStore.replaceContent(id: existing.id, title: title, chapters: chapters)
@@ -220,12 +260,12 @@ struct LocalBookListView: View {
     /// always fast enough there.
     private func parseImportedFile(
         data: Data, fileExtension: String, fileTitle: String, splitRules: [String]
-    ) async throws -> (title: String, chapters: [TxtChapterSplitter.Chapter]) {
+    ) async throws -> (title: String, chapters: [TxtChapterSplitter.Chapter], rawText: String?) {
         switch fileExtension {
         case "epub":
             let book = try await Task.detached(priority: .userInitiated) { try EpubImporter.parse(data) }.value
             let title = book.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (title?.isEmpty == false ? title! : fileTitle, book.chapters)
+            return (title?.isEmpty == false ? title! : fileTitle, book.chapters, nil)
         case "pdf":
             let pageTexts = try await Task.detached(priority: .userInitiated) { () throws -> [String] in
                 guard let document = PDFDocument(data: data) else { throw LocalImportError.unreadablePDF }
@@ -236,12 +276,12 @@ struct LocalBookListView: View {
             guard !chapters.isEmpty else { throw LocalImportError.scannedPDF }
             // PDF title metadata is too often junk ("Microsoft Word - draft3.doc") to trust over
             // the filename the user actually sees.
-            return (fileTitle, chapters)
+            return (fileTitle, chapters, nil)
         default:
             let text = localImportCharset == .auto
                 ? CharsetDetector.decodeAutodetectingBytes(data)
                 : CharsetDetector.decode(data, charset: localImportCharset.charsetIdentifier)
-            return (fileTitle, TxtChapterSplitter.splitTryingRules(text, rules: splitRules, fallbackTitle: fileTitle))
+            return (fileTitle, TxtChapterSplitter.splitTryingRules(text, rules: splitRules, fallbackTitle: fileTitle), text)
         }
     }
 
