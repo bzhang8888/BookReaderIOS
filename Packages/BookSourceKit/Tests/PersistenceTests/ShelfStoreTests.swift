@@ -373,4 +373,29 @@ final class ShelfStoreTests: XCTestCase {
         let all = try await store.all()
         XCTAssertTrue(all.isEmpty)
     }
+
+    func testPinnedFirstPutsPinnedBooksAheadNewestPinFirst() {
+        var a = sampleBook(url: "a"), b = sampleBook(url: "b"), c = sampleBook(url: "c"), d = sampleBook(url: "d")
+        b.pinnedAt = Date(timeIntervalSince1970: 100)
+        d.pinnedAt = Date(timeIntervalSince1970: 200)
+        a.pinnedAt = nil
+        c.pinnedAt = nil
+
+        let result = [a, b, c, d].pinnedFirst()
+
+        XCTAssertEqual(result.map(\.bookUrl), ["d", "b", "a", "c"])
+    }
+
+    func testPinnedFirstKeepsUnpinnedBooksInTheirExistingOrder() {
+        let books = ["z", "y", "x"].map { sampleBook(url: $0) }
+        XCTAssertEqual(books.pinnedFirst().map(\.bookUrl), ["z", "y", "x"])
+    }
+
+    func testPinnedAtSurvivesEncodeDecodeRoundTrip() throws {
+        var book = sampleBook()
+        book.pinnedAt = Date(timeIntervalSince1970: 1_000_000)
+        let data = try JSONEncoder().encode(book)
+        let decoded = try JSONDecoder().decode(ShelfBook.self, from: data)
+        XCTAssertEqual(decoded.pinnedAt, Date(timeIntervalSince1970: 1_000_000))
+    }
 }

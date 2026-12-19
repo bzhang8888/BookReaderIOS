@@ -57,7 +57,7 @@
 - [x] 点击来源名跳转编辑该书源
 - [x] 点击书名/作者/分类跳转搜索
 - [ ] 分享/复制书籍链接、目录链接 —— 还没开始，下次从这里接着做
-- [ ] 置顶书籍 —— **数据层已完成**（`ShelfBook.pinnedAt: Date?` + `ShelfStore.setPinned(bookUrl:pinned:)`，均已写好单元测试），**UI 还没接**：还需要 (1) `ShelfView` 每行加"置顶/取消置顶"操作（swipe action 或 contextMenu），(2) `ShelfView.sorted(_:)` 改成置顶书籍按 `pinnedAt` 倒序排在最前面（不管当前选的是哪种排序，也不管是否按分组分区展示），(3) `BookDetailView` 可能也要加个置顶入口。下次从这里接着做
+- [x] 置顶书籍 —— `ShelfBook.pinnedAt` + `ShelfStore.setPinned`；`[ShelfBook].pinnedFirst()`（`ShelfBook+Pinning.swift`，有单元测试）；`ShelfView`（行"…"菜单 + 左滑"置顶/取消置顶"、书名前图钉图标、任何排序/分组下置顶书都排最前）；`BookDetailView`"..."菜单入口。顺带修复书架上换源（行菜单/左滑/批量）会丢失分组、自动更新开关、自定义书名/作者/简介和置顶状态的问题
 
 ### 目录 TOC
 - [ ] 书签 tab（含搜索/筛选/导出）

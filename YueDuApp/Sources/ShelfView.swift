@@ -393,6 +393,11 @@ struct ShelfView: View {
                         Label("设置分组", systemImage: "folder")
                     }
                     Button {
+                        Task { await togglePinned(book) }
+                    } label: {
+                        pinLabel(for: book)
+                    }
+                    Button {
                         Task { await toggleCanUpdate(book) }
                     } label: {
                         (book.canUpdate ?? true)
@@ -414,8 +419,20 @@ struct ShelfView: View {
                     Label("换源", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .tint(.orange)
+                Button {
+                    Task { await togglePinned(book) }
+                } label: {
+                    pinLabel(for: book)
+                }
+                .tint(.indigo)
             }
         }
+    }
+
+    private func pinLabel(for book: ShelfBook) -> Label<Text, Image> {
+        book.pinnedAt == nil
+            ? Label("置顶", systemImage: "pin")
+            : Label("取消置顶", systemImage: "pin.slash")
     }
 
     // Matches Legado_Max's real list-item layout (item_bookshelf_list.xml): cover thumbnail on the
@@ -452,6 +469,12 @@ struct ShelfView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
+                    if book.pinnedAt != nil {
+                        Image(systemName: "pin.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.indigo)
+                            .accessibilityLabel("已置顶")
+                    }
                     Text(book.name).font(.headline).lineLimit(1)
                     if !book.groups.isEmpty {
                         // Every group this book belongs to, not just whichever section it's
@@ -541,15 +564,25 @@ struct ShelfView: View {
         registeredGroupNames = (try? await env.shelfGroupStore.all()) ?? []
     }
 
+    /// Pinned books always come first (most-recently-pinned on top), whatever the sort option --
+    /// `groupedSections` buckets from this already-sorted list in order, so pinned books also lead
+    /// within each group section, not just in the flat list.
     private func sorted(_ list: [ShelfBook]) -> [ShelfBook] {
+        let ordered: [ShelfBook]
         switch sortOption {
         case .recentlyRead:
-            return list.sorted { ($0.lastReadAt ?? $0.addedAt) > ($1.lastReadAt ?? $1.addedAt) }
+            ordered = list.sorted { ($0.lastReadAt ?? $0.addedAt) > ($1.lastReadAt ?? $1.addedAt) }
         case .name:
-            return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            ordered = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case .recentlyAdded:
-            return list.sorted { $0.addedAt > $1.addedAt }
+            ordered = list.sorted { $0.addedAt > $1.addedAt }
         }
+        return ordered.pinnedFirst()
+    }
+
+    private func togglePinned(_ book: ShelfBook) async {
+        try? await env.shelfStore.setPinned(bookUrl: book.bookUrl, pinned: book.pinnedAt == nil)
+        await reload()
     }
 
     /// Sets one book's complete group membership directly -- confirming the multi-select picker
@@ -735,10 +768,17 @@ struct ShelfView: View {
             tocUrl: bookInfo?.tocUrl ?? match.bookUrl,
             lastChapterTitle: bookInfo?.lastChapter ?? match.lastChapter,
             addedAt: oldBook.addedAt,
+            // Real bug: this used to drop groups/canUpdate/custom overrides/pin on every shelf-side
+            // 换源 (row menu, swipe, batch) -- `BookDetailView`/`ReaderView`'s own switchSource
+            // already carried these over; now all three paths agree.
+            groups: oldBook.groups,
             lastReadChapterIndex: oldBook.lastReadChapterIndex,
             lastReadChapterTitle: oldBook.lastReadChapterTitle,
             lastReadCharacterOffset: 0,
-            lastReadAt: oldBook.lastReadAt
+            lastReadAt: oldBook.lastReadAt,
+            canUpdate: oldBook.canUpdate,
+            customName: oldBook.customName, customAuthor: oldBook.customAuthor, customIntro: oldBook.customIntro,
+            pinnedAt: oldBook.pinnedAt
         )
         try? await env.shelfStore.remove(bookUrl: oldBook.bookUrl)
         try? await env.shelfStore.addOrUpdate(newBook)

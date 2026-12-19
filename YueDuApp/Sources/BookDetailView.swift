@@ -36,6 +36,7 @@ struct BookDetailView: View {
     @State private var shelfCustomName: String?
     @State private var shelfCustomAuthor: String?
     @State private var shelfCustomIntro: String?
+    @State private var shelfIsPinned = false
     @State private var isShowingCoverPicker = false
     @State private var isShowingChangeSource = false
     @State private var isShowingGroupPicker = false
@@ -230,6 +231,13 @@ struct BookDetailView: View {
                 isShowingEditInfo = true
             } label: {
                 Label("编辑书名/作者/简介", systemImage: "pencil")
+            }
+            Button {
+                Task { await togglePinned() }
+            } label: {
+                shelfIsPinned
+                    ? Label("取消置顶", systemImage: "pin.slash")
+                    : Label("置顶", systemImage: "pin")
             }
         }
         if downloadedCount > 0 {
@@ -514,6 +522,7 @@ struct BookDetailView: View {
             shelfCustomName = existingShelfBook?.customName
             shelfCustomAuthor = existingShelfBook?.customAuthor
             shelfCustomIntro = existingShelfBook?.customIntro
+            shelfIsPinned = existingShelfBook?.pinnedAt != nil
             shelfLastReadTitle = existingShelfBook?.lastReadChapterTitle
             shelfLastReadChapterIndex = existingShelfBook?.lastReadChapterIndex
             existingGroupNames = Array(Set(allShelfBooks.flatMap {
@@ -644,9 +653,15 @@ struct BookDetailView: View {
         shelfCustomIntro = trimmedIntro.isEmpty ? nil : trimmedIntro
     }
 
+    private func togglePinned() async {
+        try? await env.shelfStore.setPinned(bookUrl: bookUrl, pinned: !shelfIsPinned)
+        shelfIsPinned.toggle()
+    }
+
     /// Toggles shelf membership both ways -- Legado's own detail page button is a real toggle
     /// (加入书架/移出书架), not the add-only button this screen had before.
     private func toggleShelf() async {
+        shelfIsPinned = false
         if isInShelf {
             try? await env.shelfStore.remove(bookUrl: bookUrl)
             isInShelf = false
