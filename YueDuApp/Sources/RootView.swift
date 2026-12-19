@@ -114,8 +114,18 @@ struct RootView: View {
                 .tag(3)
         }
         .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .background && AppLockStore.isEnabled {
-                isLocked = true
+            switch newPhase {
+            case .inactive, .background:
+                // See `PrivacyCover`: cover first (before the app-switcher snapshot is taken),
+                // lock only once actually backgrounded.
+                if AppLockStore.isEnabled && !isUITesting { PrivacyCover.show() }
+                if newPhase == .background && AppLockStore.isEnabled {
+                    isLocked = true
+                }
+            case .active:
+                PrivacyCover.hide()
+            @unknown default:
+                break
             }
         }
     }

@@ -110,7 +110,7 @@
 
 - [ ] **[净化规则] 正则超时保护（ReDoS 防护）** —— 设计需谨慎。`ReplaceRuleApplier.swift`
 - [x] **[本地书籍] 本地书库每次翻页都整份重写 JSON** —— `LocalBookStore`：阅读进度改存独立的小文件 `local_books_progress.json`，翻页只写它；`all()` 读取时合并回去（对外接口不变，备份照常带进度），旧版存在书库文件里的进度在写入新进度前继续生效；删除/替换内容时清掉对应进度
-- [ ] **[应用锁] 切后台生成多任务预览截图的时间窗口疑似有泄露风险** —— 需要真机验证。`RootView.swift:116-119`
+- [x] **[应用锁] 切后台生成多任务预览截图的时间窗口疑似有泄露风险** —— `PrivacyCover.swift`：开了应用锁时，在 `.inactive`（早于截图）就用一个层级最高的独立 UIWindow 盖住全部内容（连 `.sheet` 也盖住），`.active` 时移除；上锁时机仍是 `.background`。**还需要真机确认多任务界面里看到的是遮罩**
 - [ ] **[封面相册] 跟 Legado 真正的封面相册功能差距较大**（多组管理+ZIP导入导出+默认图池）—— `CoverGalleryManagementView.swift`
 - [ ] **[书源管理] 批量导入缺少预览/勾选界面** —— `SourceLibraryView.swift:337-370`, `SourceSubscriptionListView.swift:150-163`
 - [ ] **[换源] 体验锦上添花项**（进度带书源名/结果缓存/停止按钮/评分排序）—— 低优先级
