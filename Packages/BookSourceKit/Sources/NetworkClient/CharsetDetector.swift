@@ -80,28 +80,17 @@ public enum CharsetDetector {
         String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
     }
 
-    // MARK: - GB/Big5 decoding (Apple platforms only)
+    // MARK: - GB/Big5 decoding
 
-    // CoreFoundation's CFStringEncodings enum (GB_18030_2000, big5, ...) only exists on Apple
-    // platforms -- there is no portable pure-Swift GB18030/Big5 decoder available here, and
-    // writing a full table-based one is out of scope for v1. On non-Apple platforms (i.e. this
-    // Windows dev machine) this degrades to a lossy UTF-8 decode, which is a *local test
-    // environment* limitation, not a real-product one: the actual iOS target has CoreFoundation
-    // and decodes these correctly.
-    #if canImport(CoreFoundation)
+    // See `LegacyTextEncoding`: CoreFoundation on Apple platforms, system code pages on Windows
+    // (so the offline source checker decodes GBK pages exactly like the app), `nil` elsewhere.
     private static func decodeGB18030(_ data: Data) -> String? {
-        let cfEncoding = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
-        return String(data: data, encoding: String.Encoding(rawValue: cfEncoding))
+        LegacyTextEncoding.decode(data, as: .gb18030)
     }
 
     private static func decodeBig5(_ data: Data) -> String? {
-        let cfEncoding = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue))
-        return String(data: data, encoding: String.Encoding(rawValue: cfEncoding))
+        LegacyTextEncoding.decode(data, as: .big5)
     }
-    #else
-    private static func decodeGB18030(_ data: Data) -> String? { nil }
-    private static func decodeBig5(_ data: Data) -> String? { nil }
-    #endif
 
     // MARK: - Detection helpers
 

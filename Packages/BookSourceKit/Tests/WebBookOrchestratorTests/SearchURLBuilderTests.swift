@@ -53,8 +53,9 @@ final class SearchURLBuilderTests: XCTestCase {
         XCTAssertEqual(built.method, "GET")
     }
 
-    #if canImport(JavaScriptCore)
-    func testKeyAndPagePlaceholdersAreSubstitutedOnApplePlatforms() throws {
+    // `{{key}}`/`{{page}}` take SimpleTemplateExpression's native path, so these run on every
+    // platform, not just where JavaScriptCore exists.
+    func testKeyAndPagePlaceholdersAreSubstituted() throws {
         let built = try SearchURLBuilder.build(
             searchUrl: "https://example.com/search?wd={{key}}&p={{page}}",
             keyword: "凡人修仙传", page: 2, baseHeaders: [:], resolveAgainst: "https://example.com"
@@ -62,17 +63,18 @@ final class SearchURLBuilderTests: XCTestCase {
         XCTAssertEqual(built.url, "https://example.com/search?wd=凡人修仙传&p=2")
     }
 
-    func testPlaceholderInsidePostBodyIsSubstitutedOnApplePlatforms() throws {
+    func testPlaceholderInsidePostBodyIsSubstituted() throws {
         let built = try SearchURLBuilder.build(
             searchUrl: #"https://example.com/search,{"method":"POST","body":"q={{key}}"}"#,
             keyword: "novel", page: 1, baseHeaders: [:], resolveAgainst: "https://example.com"
         )
         XCTAssertEqual(built.body, "q=novel")
     }
-    #else
-    func testPlaceholderThrowsNotYetImplementedWherePlatformLacksJavaScriptCore() {
+
+    #if !canImport(JavaScriptCore)
+    func testRealJSExpressionThrowsWherePlatformLacksJavaScriptCore() {
         XCTAssertThrowsError(try SearchURLBuilder.build(
-            searchUrl: "https://example.com/search?wd={{key}}", keyword: "novel", page: 1, baseHeaders: [:],
+            searchUrl: "https://example.com/search?wd={{java.encodeURI(key)}}", keyword: "novel", page: 1, baseHeaders: [:],
             resolveAgainst: "https://example.com"
         ))
     }
