@@ -1,5 +1,6 @@
 import Foundation
 import RuleEngine
+import BookSourceModel
 import NetworkClient
 
 /// Resolves a `BookSource.searchUrl` template into an actual request. Real book sources use two
@@ -39,7 +40,7 @@ public enum SearchURLBuilder {
         // which decide how the keyword itself gets encoded (Legado's AnalyzeUrl does the same:
         // `URLEncoder.encode(value, charset)` for query/form values). A GBK site given a raw or
         // UTF-8-encoded keyword just returns zero results.
-        let rawOptions = optionsPart.data(using: .utf8).flatMap { try? JSONDecoder().decode(RequestOptions.self, from: $0) }
+        let rawOptions = LenientJSON.strictText(optionsPart).data(using: .utf8).flatMap { try? JSONDecoder().decode(RequestOptions.self, from: $0) }
         let charset = rawOptions?.charset
         let legacyCharset = LegacyTextEncoding.kind(forCharset: charset) != nil
         let isFormBody = rawOptions?.body.map(Self.isFormBody) ?? false
@@ -55,7 +56,7 @@ public enum SearchURLBuilder {
             : { $0 }
         let resolvedOptionsJSON = try substitute(optionsPart, bindings: bindings, keyEncoder: bodyKeyEncoder, context: jsContext)
 
-        guard let data = resolvedOptionsJSON.data(using: .utf8),
+        guard let data = LenientJSON.strictText(resolvedOptionsJSON).data(using: .utf8),
               let options = try? JSONDecoder().decode(RequestOptions.self, from: data) else {
             return BuiltRequest(url: url, method: "GET", body: nil, headers: baseHeaders)
         }

@@ -57,4 +57,17 @@ final class LegadoSyntaxCoverageTests: XCTestCase {
         XCTAssertEqual(try RuleEngine.extractItems("$.list", from: RuleContent.parse(body: two, baseURL: "https://x.com/")).count, 2)
         XCTAssertEqual(try RuleEngine.extractItems("list", from: RuleContent.parse(body: two, baseURL: "https://x.com/")).count, 2)
     }
+
+    /// URL options as Legado's lenient GSON reads them.
+    func testLenientURLOptions() {
+        XCTAssertEqual(RuleURLOptions.parse("72332417.html,{webView:\u{201C}true\u{201D}}").url, "72332417.html")
+        XCTAssertTrue(RuleURLOptions.parse("72332417.html,{webView:\u{201C}true\u{201D}}").webView)
+        let post = RuleURLOptions.parse("/s.php,{'method':'POST','body':'k=it\\'s&t=1'}")
+        XCTAssertEqual(post.url, "/s.php")
+        XCTAssertEqual(post.method, "POST")
+        XCTAssertEqual(post.body, "k=it's&t=1")
+        XCTAssertEqual(RuleURLOptions.parse("https://h5.17k.com/chapter/1.html?hmsr=smss,{'webView': true}").url, "https://h5.17k.com/chapter/1.html?hmsr=smss")
+        XCTAssertEqual(RuleURLOptions.parse(#"/a,{method:"POST",headers:{"X-A":"1"}}"#).headers["X-A"], "1")
+        XCTAssertEqual(RuleURLOptions.parse("/a?x={b}").url, "/a?x={b}")
+    }
 }

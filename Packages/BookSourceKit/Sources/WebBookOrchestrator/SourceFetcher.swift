@@ -56,8 +56,7 @@ public enum SourceFetcher {
         var result = ["User-Agent": BookSource.defaultUserAgent]
         let context = self.context(source: source, response: nil)
         guard let json = try? RuleEngine.extractString(header, from: .json(.null), context: context),
-              let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return result }
+              let object = LenientJSON.object(json) else { return result }
         for (key, value) in object { result[key] = "\(value)" }
         return result
     }

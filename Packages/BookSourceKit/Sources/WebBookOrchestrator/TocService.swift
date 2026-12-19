@@ -107,6 +107,8 @@ public enum TocService {
             // Legado: no chapter URL means the chapter lives on the toc page itself (single-page
             // books), and a volume heading gets its title as a stand-in key.
             if rawURL.isEmpty && !chapterUrlRule.isEmpty && !isVolume { continue }
+            // `javascript:void(0)` placeholders (locked/teaser rows) can never be fetched.
+            if rawURL.lowercased().hasPrefix("javascript:") { continue }
             let url = rawURL.isEmpty ? (isVolume ? title + "#\(chapters.count)" : baseURL) : SourceFetcher.absoluteURL(rawURL, against: baseURL)
             let info = try? RuleEngine.extractString(rule.updateTime ?? "", from: item, context: context)
             let isVip = (try? RuleEngine.extractString(rule.isVip ?? "", from: item, context: context)).isTrueFlag()
@@ -123,8 +125,8 @@ public enum TocService {
 
         var nextURLs: [String] = []
         if let nextRule = rule.nextTocUrl, !nextRule.isEmpty {
-            nextURLs = try RuleEngine.extractStringList(nextRule, from: content, context: context)
-                .filter { !$0.isEmpty }
+            nextURLs = ((try? RuleEngine.extractStringList(nextRule, from: content, context: context)) ?? [])
+                .filter { !$0.isEmpty && !$0.lowercased().hasPrefix("javascript:") }
                 .map { SourceFetcher.absoluteURL($0, against: baseURL) }
         }
 

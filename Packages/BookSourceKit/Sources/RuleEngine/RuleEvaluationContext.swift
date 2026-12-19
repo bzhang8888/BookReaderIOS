@@ -113,7 +113,7 @@ public final class RuleEvaluationContext {
     var bookScope: String { "book:" + (book["bookUrl"] ?? "") }
     var chapterScope: String { "chapter:" + (chapter["url"] ?? "") }
 
-    func log(_ message: String) {
+    public func log(_ message: String) {
         logHandler?(message)
     }
 }

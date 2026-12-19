@@ -260,5 +260,28 @@ final class JSEvaluatorTests: XCTestCase {
         XCTAssertEqual(try RuleEngine.extractString("text", from: cleaned[0], context: ctx), "a s")
         XCTAssertEqual(try RuleEngine.extractString("@js:org.jsoup.Jsoup.parse(src).select('script').first().data()", from: content, context: ctx), "var x=1;")
     }
+
+    /// Legado splits `##` off JS pieces too: the code runs, then the regex purifies its result.
+    func testJSPieceKeepsTrailingRegexSuffix() throws {
+        let content = try html("<div><meta property='og:chapter_name' content='1、第一章 开始'></div>")
+        let rule = "{{@@[property$=chapter_name]@content}}\n@js:result\n.replace(/^(\\d+)、/,'')\n##(章)\\s(\\S+)##$1·$2"
+        XCTAssertEqual(try RuleEngine.extractString(rule, from: content, context: context()), "第一章·开始")
+    }
+
+    func testTopLevelLetCanRunTwice() throws {
+        let content = try html("<p>x</p>")
+        let ctx = context()
+        XCTAssertEqual(try RuleEngine.extractString("@js:let path = 'a'; path + 1", from: content, context: ctx), "a1")
+        XCTAssertEqual(try RuleEngine.extractString("@js:let path = 'b'; path + 2", from: content, context: ctx), "b2")
+    }
+
+    func testJavaUtilShims() throws {
+        let content = try html("<p>x</p>")
+        let ctx = context()
+        XCTAssertEqual(try RuleEngine.extractString("@js:var l = new Packages.java.util.ArrayList(); l.add('a'); l.add('b'); l.size() + ':' + l.get(1)", from: content, context: ctx), "2:b")
+        XCTAssertEqual(try RuleEngine.extractString("@js:var m = new java.util.HashMap(); m.put('k', 'v'); m.get('k') + m.containsKey('z') + m.size()", from: content, context: ctx), "vfalse1")
+        XCTAssertEqual(try RuleEngine.extractString("@js:var sb = new java.lang.StringBuilder('a'); sb.append('b').append(1).toString()", from: content, context: ctx), "ab1")
+        XCTAssertEqual(try RuleEngine.extractString("@js:String(java.util.UUID.randomUUID().toString()).length", from: content, context: ctx), "36")
+    }
 }
 #endif

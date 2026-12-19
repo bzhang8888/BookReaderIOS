@@ -171,8 +171,8 @@ public struct BookSource: Codable, Equatable, Identifiable {
     /// field shouldn't block using an otherwise working source.
     public func parsedHeaders() -> [String: String] {
         var result: [String: String] = ["User-Agent": Self.defaultUserAgent]
-        guard let header, let data = header.data(using: .utf8) else { return result }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return result }
+        // Lenient like Legado's GSON read: `{'User-Agent': '...'}` is common.
+        guard let header, let object = LenientJSON.object(header) else { return result }
         for (key, value) in object {
             if let stringValue = value as? String {
                 result[key] = stringValue

@@ -1,4 +1,5 @@
 import Foundation
+import BookSourceModel
 
 /// Legado's request-URL format (`AnalyzeUrl`): a URL optionally followed by `,{...}` JSON options
 /// -- `method`, `body`, `headers`, `charset`, `webView`, ... -- used by search URLs, by any rule
@@ -18,8 +19,7 @@ public struct RuleURLOptions: Equatable {
         var result = RuleURLOptions(url: trimmed, method: "GET", headers: [:], body: nil, charset: nil, webView: false)
         guard let range = optionsStart(in: trimmed) else { return result }
         let optionsText = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = optionsText.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return result }
+        guard let object = LenientJSON.object(optionsText) else { return result }
 
         result.url = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         if let method = object["method"] as? String, !method.isEmpty { result.method = method.uppercased() }
@@ -40,13 +40,12 @@ public struct RuleURLOptions: Equatable {
     }
 
     /// The `,` before the options object: the first `,{` whose remainder parses as a JSON object
-    /// (a `,{` can also appear inside the URL's own query string).
+    /// (a `,{` can also appear inside the URL's own query string), read as leniently as GSON.
     private static func optionsStart(in text: String) -> Range<String.Index>? {
         var searchStart = text.startIndex
         while let comma = text.range(of: ",", range: searchStart..<text.endIndex) {
             let rest = text[comma.upperBound...].drop { $0 == " " || $0 == "\n" || $0 == "\t" }
-            if rest.first == "{", let data = String(rest).data(using: .utf8),
-               (try? JSONSerialization.jsonObject(with: data)) is [String: Any] {
+            if rest.first == "{", LenientJSON.object(String(rest)) != nil {
                 return comma
             }
             searchStart = comma.upperBound
@@ -103,3 +102,4 @@ public enum ChineseNumber {
         return output
     }
 }
+

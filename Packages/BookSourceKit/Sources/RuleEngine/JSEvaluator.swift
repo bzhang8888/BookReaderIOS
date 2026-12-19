@@ -101,11 +101,45 @@ final class JSEvaluator {
       var URLDecoder = { decode: function (s) { return decodeURIComponent(String(s).replace(/\+/g, ' ')); } };
       var JString = function (s) { return String(s); };
       var Jsoup = { parse: function (html) { return java.__parseHtml(String(html)); } };
-      var classes = { URLEncoder: URLEncoder, URLDecoder: URLDecoder, String: JString, Jsoup: Jsoup };
-      this.Packages = { java: { net: { URLEncoder: URLEncoder, URLDecoder: URLDecoder }, lang: { String: JString } }, org: { jsoup: { Jsoup: Jsoup } } };
+      // java.util / java.lang stand-ins: lists are JS arrays (the Array shims above give them
+      // add/get/size), maps are objects with Java's Map methods.
+      var ArrayList = function (x) {
+        var a = [];
+        if (x && typeof x !== 'number' && x.length !== undefined) for (var i = 0; i < x.length; i++) a.push(x[i]);
+        return a;
+      };
+      var HashMap = function () {
+        var m = Object.create({
+          put: function (k, v) { var old = this[k]; this[k] = v; return old === undefined ? null : old; },
+          get: function (k) { return Object.prototype.hasOwnProperty.call(this, k) ? this[k] : null; },
+          getOrDefault: function (k, d) { return Object.prototype.hasOwnProperty.call(this, k) ? this[k] : d; },
+          containsKey: function (k) { return Object.prototype.hasOwnProperty.call(this, k); },
+          remove: function (k) { var old = this[k]; delete this[k]; return old === undefined ? null : old; },
+          keySet: function () { return Object.keys(this); },
+          values: function () { var self = this; return Object.keys(this).map(function (k) { return self[k]; }); },
+          size: function () { return Object.keys(this).length; },
+          isEmpty: function () { return Object.keys(this).length === 0; }
+        });
+        return m;
+      };
+      var StringBuilder = function (s) { this.s = s === undefined ? '' : String(s); };
+      StringBuilder.prototype.append = function (x) { this.s += String(x); return this; };
+      StringBuilder.prototype.toString = function () { return this.s; };
+      StringBuilder.prototype.length = function () { return this.s.length; };
+      StringBuilder.prototype.reverse = function () { this.s = this.s.split('').reverse().join(''); return this; };
+      var UUID = { randomUUID: function () { return java.randomUUID(); } };
+      var Arrays = { asList: function () { return Array.prototype.slice.call(arguments.length === 1 && Array.isArray(arguments[0]) ? arguments[0] : arguments); } };
+      var Integer = { parseInt: function (s, r) { return parseInt(String(s), r || 10); }, valueOf: function (s) { return parseInt(String(s), 10); }, toString: function (n, r) { return Number(n).toString(r || 10); }, MAX_VALUE: 2147483647 };
+      var JLong = { parseLong: function (s, r) { return parseInt(String(s), r || 10); }, valueOf: function (s) { return parseInt(String(s), 10); } };
+      var JSystem = { currentTimeMillis: function () { return Date.now(); } };
+      var util = { ArrayList: ArrayList, LinkedList: ArrayList, HashMap: HashMap, LinkedHashMap: HashMap, TreeMap: HashMap, UUID: UUID, Arrays: Arrays };
+      var lang = { String: JString, StringBuilder: StringBuilder, Integer: Integer, Long: JLong, Math: Math, System: JSystem };
+      var classes = { URLEncoder: URLEncoder, URLDecoder: URLDecoder, String: JString, Jsoup: Jsoup, StringBuilder: StringBuilder, Integer: Integer,
+                      ArrayList: ArrayList, HashMap: HashMap, LinkedHashMap: HashMap, UUID: UUID, Arrays: Arrays };
+      this.Packages = { java: { net: { URLEncoder: URLEncoder, URLDecoder: URLDecoder }, lang: lang, util: util }, org: { jsoup: { Jsoup: Jsoup } } };
       this.org = this.Packages.org;
       this.JavaImporter = function () { return classes; };
-      if (typeof java !== 'undefined') { java.net = this.Packages.java.net; java.lang = this.Packages.java.lang; }
+      if (typeof java !== 'undefined') { java.net = this.Packages.java.net; java.lang = lang; java.util = util; }
     }).call(this);
     """#
 
@@ -128,7 +162,12 @@ final class JSEvaluator {
         JSBridge.refreshObjects(in: self)
 
         lastException = nil
-        let value = jsContext.evaluateScript(code)
+        // Indirect (global) eval: `let`/`const` at the top of a script stay local to this run, so
+        // the same rule running again on the next item doesn't hit "Can't create duplicate
+        // variable" -- Rhino gave every evaluation its own scope. `var`s and functions still land
+        // on the global object, as before.
+        global.setObject(code, forKeyedSubscript: "__ruleCode" as NSString)
+        let value = jsContext.evaluateScript("(0, eval)(__ruleCode)")
         if let failure = lastException {
             lastException = nil
             throw RuleEngineError.invalidRule("JS 执行出错: \(failure)")

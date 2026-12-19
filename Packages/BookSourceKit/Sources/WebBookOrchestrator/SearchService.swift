@@ -39,21 +39,29 @@ public enum SearchService {
         for item in items {
             guard let rawBookUrl = try extract(rule.bookUrl, from: item) else { continue }
             let bookUrl = SourceFetcher.absoluteURL(rawBookUrl, against: response.finalURL)
-            let coverUrl = try extract(rule.coverUrl, from: item).map {
+            // Optional fields: a broken rule leaves the field empty (as in Legado) rather than
+            // dropping the whole result list.
+            func optional(_ ruleString: String?) -> String? {
+                do { return try extract(ruleString, from: item) } catch {
+                    context.log("书籍字段出错（已忽略）: \(error)")
+                    return nil
+                }
+            }
+            let coverUrl = optional(rule.coverUrl).map {
                 URLResolver.resolve($0, against: response.finalURL)
             }
             results.append(SearchResult(
                 bookSourceUrl: source.bookSourceUrl,
                 bookSourceName: source.bookSourceName,
                 name: try extract(rule.name, from: item) ?? "",
-                author: try extract(rule.author, from: item),
-                intro: try extract(rule.intro, from: item),
-                kind: try extract(rule.kind, from: item),
-                lastChapter: try extract(rule.lastChapter, from: item),
-                updateTime: try extract(rule.updateTime, from: item),
+                author: optional(rule.author),
+                intro: optional(rule.intro),
+                kind: optional(rule.kind),
+                lastChapter: optional(rule.lastChapter),
+                updateTime: optional(rule.updateTime),
                 bookUrl: bookUrl,
                 coverUrl: coverUrl,
-                wordCount: try extract(rule.wordCount, from: item)
+                wordCount: optional(rule.wordCount)
             ))
         }
         if reversed { results.reverse() }

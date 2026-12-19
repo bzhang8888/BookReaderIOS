@@ -32,20 +32,29 @@ public enum BookInfoService {
             return (value?.isEmpty ?? true) ? nil : value
         }
 
-        let coverUrl = try extract(rule.coverUrl).map { URLResolver.resolve($0, against: response.finalURL) }
+        // Like Legado, a broken optional field (a JS slip in lastChapter, say) is logged and
+        // left empty instead of failing the whole detail page; only name and tocUrl must work.
+        func optional(_ ruleString: String?) -> String? {
+            do { return try extract(ruleString) } catch {
+                context.log("详情字段出错（已忽略）: \(error)")
+                return nil
+            }
+        }
+
+        let coverUrl = optional(rule.coverUrl).map { URLResolver.resolve($0, against: response.finalURL) }
         let rawTocUrl = try extract(rule.tocUrl)
         let tocUrl = rawTocUrl.map { SourceFetcher.absoluteURL($0, against: response.finalURL) } ?? bookURL
 
         return BookInfo(
             name: try extract(rule.name),
-            author: try extract(rule.author),
-            intro: try extract(rule.intro),
-            kind: try extract(rule.kind),
-            lastChapter: try extract(rule.lastChapter),
-            updateTime: try extract(rule.updateTime),
+            author: optional(rule.author),
+            intro: optional(rule.intro),
+            kind: optional(rule.kind),
+            lastChapter: optional(rule.lastChapter),
+            updateTime: optional(rule.updateTime),
             coverUrl: coverUrl,
             tocUrl: tocUrl,
-            wordCount: try extract(rule.wordCount)
+            wordCount: optional(rule.wordCount)
         )
     }
 }

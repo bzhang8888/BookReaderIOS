@@ -215,17 +215,27 @@ extension RuleEngine {
             }
             let base = try current.asContent(baseURL: context.baseURL)
             return .strings(try evaluateRuleSegment(rule, content: base, context: context))
-        case .js(let code) where code.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("##"):
-            // `<js>##pattern##replacement</js>`: Legado splits `##` off every piece, so a JS piece
-            // that is only a regex suffix just purifies the current text.
-            let (_, suffix) = RegexSuffixParser.extract(from: code.trimmingCharacters(in: .whitespacesAndNewlines))
-            guard let suffix else { return current }
-            return .strings(current.asStrings().map { RegexSuffixParser.apply(suffix, to: $0) })
-        case .js(let code):
+        case .js(let rawCode):
+            // Legado's SourceRule splits `##` off every piece, JS included: the code is what comes
+            // before the first `##`, and the rest is a regex purification applied to its result
+            // (`@js:result.replace(...)\n##(章)(\S+)##$1 $2`). A piece that is only `##...` just
+            // purifies the current text.
+            var code = rawCode
+            var suffix: RegexSuffix?
+            if let split = rawCode.range(of: "##") {
+                code = String(rawCode[rawCode.startIndex..<split.lowerBound])
+                suffix = RegexSuffixParser.extract(from: String(rawCode[split.lowerBound...]).trimmingCharacters(in: .whitespacesAndNewlines)).suffix
+            }
+            if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let suffix else { return current }
+                return .strings(current.asStrings().map { RegexSuffixParser.apply(suffix, to: $0) })
+            }
             // Legado fills `{{ }}` (and `@get`) in JS source before running it, e.g.
             // `params={'id':{{$.id}}}` -- the value is pasted into the code as text.
             let source = code.contains("{{") ? try fillTemplate(code, content: original, context: context) : code
-            return .js(try evaluateJS(source, input: current, context: context))
+            let value = PipelineValue.js(try evaluateJS(source, input: current, context: context))
+            guard let suffix else { return value }
+            return .strings(value.asStrings().map { RegexSuffixParser.apply(suffix, to: $0) })
         }
     }
 
