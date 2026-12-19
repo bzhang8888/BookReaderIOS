@@ -30,7 +30,7 @@ enum CRC32 {
 /// `Compression`/`AppleArchive` (both Apple-only, and neither actually produces the PKZIP container
 /// format EPUB readers expect anyway), so it's real code this project can unit-test on Windows instead
 /// of writing blind like the rest of this session's SwiftUI/UIKit work.
-struct ZipWriter {
+public struct ZipWriter {
     private struct Entry {
         let name: String
         let size: UInt32
@@ -41,7 +41,9 @@ struct ZipWriter {
     private var entries: [Entry] = []
     private(set) var archive = Data()
 
-    mutating func addEntry(name: String, data: Data) {
+    public init() {}
+
+    public mutating func addEntry(name: String, data: Data) {
         let offset = UInt32(archive.count)
         let crc = CRC32.checksum(data)
         archive.append(Self.localFileHeader(name: name, size: UInt32(data.count), crc32: crc))
@@ -52,7 +54,7 @@ struct ZipWriter {
     /// Appends the central directory + end-of-central-directory record and returns the complete
     /// archive. Only valid to call once -- `addEntry` after this would leave the recorded offsets
     /// pointing at stale positions.
-    mutating func finalize() -> Data {
+    public mutating func finalize() -> Data {
         let centralDirStart = UInt32(archive.count)
         for entry in entries {
             archive.append(Self.centralDirectoryHeader(entry: entry))
@@ -64,12 +66,18 @@ struct ZipWriter {
         return archive
     }
 
+    /// General-purpose flag bit 11: "file name is UTF-8". Without it, unzip tools on Windows read a
+    /// Chinese file name as CP437 garbage. Left clear for pure-ASCII names (every EPUB entry).
+    private static func utf8Flag(_ nameData: Data) -> UInt16 {
+        nameData.contains { $0 >= 0x80 } ? 0x0800 : 0
+    }
+
     private static func localFileHeader(name: String, size: UInt32, crc32: UInt32) -> Data {
         let nameData = Data(name.utf8)
         var header = Data()
         header.appendLE(UInt32(0x04034b50))
         header.appendLE(UInt16(20))
-        header.appendLE(UInt16(0))
+        header.appendLE(utf8Flag(nameData))
         header.appendLE(UInt16(0))
         header.appendLE(UInt16(0))
         header.appendLE(UInt16(0))
@@ -88,7 +96,7 @@ struct ZipWriter {
         header.appendLE(UInt32(0x02014b50))
         header.appendLE(UInt16(20))
         header.appendLE(UInt16(20))
-        header.appendLE(UInt16(0))
+        header.appendLE(utf8Flag(nameData))
         header.appendLE(UInt16(0))
         header.appendLE(UInt16(0))
         header.appendLE(UInt16(0))

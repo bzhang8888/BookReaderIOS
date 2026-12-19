@@ -34,6 +34,8 @@ struct ShelfView: View {
     @AppStorage(ShelfDisplaySettings.showUnreadKey) private var showUnread = true
     @AppStorage(ShelfDisplaySettings.showLatestChapterKey) private var showLatestChapter = true
     @State private var isShowingDisplaySettings = false
+    /// Default-cover pool from the 封面图集 group marked default (see `CoverGalleryGroupStore`).
+    @State private var defaultCoverPool: CoverGalleryPicker.Pool?
     @State private var changeSourceTarget: ShelfBook?
     @State private var detailTarget: ShelfBook?
     @State private var groupPickerTarget: ShelfBook?
@@ -548,6 +550,10 @@ struct ShelfView: View {
             AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
                 if let image = phase.image {
                     image.resizable().aspectRatio(contentMode: .fill)
+                } else if let fallback = defaultCoverPool?.cover(for: book.bookUrl),
+                          (book.coverUrl ?? "").isEmpty || phase.error != nil {
+                    // No cover of its own (or it failed to load): Legado's default-cover gallery.
+                    LocalImageThumbnail(url: fallback)
                 } else {
                     Rectangle()
                         .fill(.quaternary)
@@ -674,6 +680,7 @@ struct ShelfView: View {
         let all = (try? await env.shelfStore.all()) ?? []
         books = sorted(all)
         registeredGroupNames = (try? await env.shelfGroupStore.all()) ?? []
+        defaultCoverPool = await env.coverGalleryGroupStore.defaultPool()
     }
 
     /// Pinned books always come first (most-recently-pinned on top), whatever the sort option --

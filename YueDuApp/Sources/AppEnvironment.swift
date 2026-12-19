@@ -39,6 +39,8 @@ final class AppEnvironment: ObservableObject {
     let httpTTSEngineStore: HttpTTSEngineStore
     let httpTTSCache: HttpTTSCache
     let coverGalleryStore: CoverGalleryStore
+    /// Legado-style 封面图集: image groups, one of which can supply default covers.
+    let coverGalleryGroupStore: CoverGalleryGroupStore
     /// 换源 thumbs-up/down (see `SourceScoreStore`).
     let sourceScoreStore: SourceScoreStore
     /// Recent 换源 search results per book, so reopening the sheet is instant (30 minutes).
@@ -78,6 +80,10 @@ final class AppEnvironment: ObservableObject {
         httpTTSCache = HttpTTSCache(directory: appSupport.appendingPathComponent("http_tts_cache", isDirectory: true))
         coverGalleryStore = CoverGalleryStore(fileURL: appSupport.appendingPathComponent("cover_gallery.json"))
         sourceScoreStore = SourceScoreStore(fileURL: appSupport.appendingPathComponent("source_scores.json"))
+        coverGalleryGroupStore = CoverGalleryGroupStore(
+            fileURL: appSupport.appendingPathComponent("cover_gallery_groups.json"),
+            imageDirectory: appSupport.appendingPathComponent("cover_gallery_images", isDirectory: true)
+        )
         sourceVariableStore = SourceVariableStore(fileURL: appSupport.appendingPathComponent("source_variables.json"))
         httpClient = URLSessionHTTPClient()
         #if canImport(Network)

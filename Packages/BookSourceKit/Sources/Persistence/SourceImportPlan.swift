@@ -15,7 +15,7 @@ public struct SourceImportPlan {
         case existing
     }
 
-    public struct Item: Identifiable, Sendable {
+    public struct Item: Identifiable {
         public let incoming: BookSource
         public let installed: BookSource?
         public let status: Status

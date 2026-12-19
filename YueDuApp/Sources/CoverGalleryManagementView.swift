@@ -1,8 +1,9 @@
 import SwiftUI
 import BookSourceModel
 
-/// Browse/delete the covers `CoverPickerView` has saved over time -- a plain management screen,
-/// not a picker (picking happens inline within `CoverPickerView` itself).
+/// Two things live here: Legado-style 封面图集 groups (local images, one group can supply default
+/// covers -- `CoverGalleryGroupsSection`), and below them the covers `CoverPickerView` has saved
+/// over time (browse/delete only; picking happens inline within `CoverPickerView` itself).
 struct CoverGalleryManagementView: View {
     @EnvironmentObject private var env: AppEnvironment
     @State private var covers: [SavedCover] = []
@@ -11,12 +12,19 @@ struct CoverGalleryManagementView: View {
 
     var body: some View {
         ScrollView {
+            CoverGalleryGroupsSection()
+                .padding(.top)
+            Divider().padding(.vertical, 8)
+            Text("用过的封面")
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
             if covers.isEmpty {
                 ContentUnavailableView(
-                    "相册是空的", systemImage: "photo.on.rectangle",
+                    "还没有用过的封面", systemImage: "photo.on.rectangle",
                     description: Text("在书籍详情页更换封面时选用的图片会自动出现在这里")
                 )
-                .padding(.top, 60)
+                .padding(.top, 20)
             } else {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(covers) { cover in
