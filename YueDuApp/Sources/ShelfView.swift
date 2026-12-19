@@ -51,6 +51,10 @@ struct ShelfView: View {
     @State private var registeredGroupNames: [String] = []
     @State private var isCheckingUpdates = false
     @State private var updateCheckSummary: String?
+    // Per-book progress for "检查更新", matching Legado's per-row loading spinner while a shelf
+    // refresh runs: every target goes in up front, each leaves as its own TOC fetch finishes.
+    @State private var updatingBookUrls: Set<String> = []
+    @State private var updateCheckProgress: (done: Int, total: Int)?
 
     /// Sections books by `groups` -- a mix of names assigned by the "自动分组" tag-rule sweep and
     /// ones set manually via the row's "改分组" menu; both write the same field (see `ShelfBook
@@ -251,7 +255,14 @@ struct ShelfView: View {
                 Task { await checkForUpdates() }
             } label: {
                 if isCheckingUpdates {
-                    ProgressView()
+                    HStack(spacing: 4) {
+                        ProgressView()
+                        if let progress = updateCheckProgress {
+                            Text("\(progress.done)/\(progress.total)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 } else {
                     Label("检查更新", systemImage: "arrow.clockwise")
                 }
@@ -476,6 +487,9 @@ struct ShelfView: View {
                             .accessibilityLabel("已置顶")
                     }
                     Text(book.name).font(.headline).lineLimit(1)
+                    if updatingBookUrls.contains(book.bookUrl) {
+                        ProgressView().controlSize(.mini)
+                    }
                     if !book.groups.isEmpty {
                         // Every group this book belongs to, not just whichever section it's
                         // currently being rendered under -- a book filed under both "玄幻" and
@@ -631,7 +645,11 @@ struct ShelfView: View {
     /// `@MainActor`-isolated and can't be touched from inside a child task's closure.
     private func checkForUpdates() async {
         isCheckingUpdates = true
-        defer { isCheckingUpdates = false }
+        defer {
+            isCheckingUpdates = false
+            updatingBookUrls.removeAll()
+            updateCheckProgress = nil
+        }
         let targets = books.filter { $0.canUpdate ?? true }
         guard !targets.isEmpty else {
             updateCheckSummary = "书架是空的，或者所有书都已停止自动更新"
@@ -641,6 +659,9 @@ struct ShelfView: View {
         let sources = (try? await env.bookSourceStore.all()) ?? []
         var checkedCount = 0
         var updatedCount = 0
+        let checkable = targets.filter { book in sources.contains { $0.bookSourceUrl == book.bookSourceUrl } }
+        updatingBookUrls = Set(checkable.map(\.bookUrl))
+        updateCheckProgress = (done: 0, total: checkable.count)
         // Real bug found comparing against Legado: this used to only ever call the two-arg
         // `updateTotalChapterCount(bookUrl:count:)`, so a successful check that found real new
         // chapters bumped the unread badge but left the shelf row's "最新: …" text showing the old
@@ -658,11 +679,19 @@ struct ShelfView: View {
             }
             for await (bookUrl, count, lastChapterTitle) in taskGroup {
                 checkedCount += 1
+                updatingBookUrls.remove(bookUrl)
+                updateCheckProgress = (done: checkedCount, total: checkable.count)
                 guard let count else { continue }
                 if let book = targets.first(where: { $0.bookUrl == bookUrl }), count > (book.totalChapterCount ?? 0) {
                     updatedCount += 1
                 }
                 try? await env.shelfStore.updateTotalChapterCount(bookUrl: bookUrl, count: count, lastChapterTitle: lastChapterTitle)
+                // Update the row right away (unread badge / "最新") instead of only after the
+                // whole sweep's final reload, so finished books visibly change as progress moves.
+                if let index = books.firstIndex(where: { $0.bookUrl == bookUrl }) {
+                    books[index].totalChapterCount = count
+                    if let lastChapterTitle { books[index].lastChapterTitle = lastChapterTitle }
+                }
             }
         }
         await reload()
