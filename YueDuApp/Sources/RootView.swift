@@ -45,6 +45,8 @@ struct RootView: View {
     /// preview as the source library's own import (see `SourceImportPreviewView`).
     @State private var pendingSourceImport: PendingSourceImport?
     @State private var sourceImportResult: String?
+    /// Set by the launch-time update check (see `AppUpdateService.automaticCheck`).
+    @State private var availableUpdate: AppUpdateInfo?
 
     var body: some View {
         Group {
@@ -132,6 +134,11 @@ struct RootView: View {
                 .tabItem { Image(systemName: "person.circle") }
                 .tag(3)
         }
+        .task {
+            guard !isUITesting else { return }
+            availableUpdate = await AppUpdateService.automaticCheck(httpClient: env.httpClient)
+        }
+        .appUpdateAlert($availableUpdate)
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .inactive, .background:
