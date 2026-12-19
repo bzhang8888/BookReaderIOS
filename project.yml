@@ -17,6 +17,9 @@ targets:
     sources:
       - path: YueDuApp/Sources
       - path: YueDuApp/Assets.xcassets
+      # Bundled data files (the 官方书源 JSON), copied into the app as resources.
+      - path: YueDuApp/Resources
+        buildPhase: resources
     info:
       path: YueDuApp/Info.plist
       properties:

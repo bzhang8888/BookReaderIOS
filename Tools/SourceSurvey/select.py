@@ -1,6 +1,9 @@
 """Pick the bundled 官方书源 out of a SourceSurvey run.
 
-Usage: python -I select.py <surveyOutDir> <output.json> [maxCount]
+Usage: python -I select.py <surveyOutDir[,surveyOutDir...]> <output.json> [maxCount]
+
+Several survey runs (e.g. the Windows run on the home network and the macOS run with JS) are
+merged: a source counts as working if any run passed it, with its fastest time.
 
 Keeps only sources whose whole search -> detail -> toc -> content check passed, one per site
 (the fastest variant when several sources point at the same host), favourite-group sources
@@ -16,15 +19,19 @@ sys.stdout.reconfigure(encoding="utf-8")
 out_dir, output = sys.argv[1], sys.argv[2]
 max_count = int(sys.argv[3]) if len(sys.argv) > 3 else 1000
 
-with open(f"{out_dir}/unique.json", encoding="utf-8") as f:
-    raw_by_url = {s["bookSourceUrl"].strip(): s for s in json.load(f)}
-
-rows = []
-with open(f"{out_dir}/results.jsonl", encoding="utf-8") as f:
-    for line in f:
-        row = json.loads(line)
-        if row.get("ok"):
-            rows.append(row)
+raw_by_url = {}
+passed = {}
+for directory in out_dir.split(","):
+    with open(f"{directory}/unique.json", encoding="utf-8") as f:
+        for s in json.load(f):
+            raw_by_url.setdefault(s["bookSourceUrl"].strip(), s)
+    with open(f"{directory}/results.jsonl", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            row["url"] = row["url"].strip()
+            if row.get("ok") and (row["url"] not in passed or row["ms"] < passed[row["url"]]["ms"]):
+                passed[row["url"]] = row
+rows = list(passed.values())
 
 
 def site_key(url):

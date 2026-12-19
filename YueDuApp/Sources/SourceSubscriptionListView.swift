@@ -14,19 +14,33 @@ struct SourceSubscriptionListView: View {
     @State private var isRefreshingAll = false
     @State private var refreshingIds: Set<String> = []
     @State private var resultMessage: String?
+    @State private var officialSourceCount: Int?
+    @State private var isLoadingOfficial = false
+    @State private var pendingOfficialImport: PendingSourceImport?
+    @State private var officialImportResult: String?
+    @AppStorage(OfficialBookSources.lastImportKey) private var officialLastImport: Double = 0
 
     var body: some View {
         List {
-            if subscriptions.isEmpty {
-                ContentUnavailableView(
-                    "还没有订阅", systemImage: "arrow.triangle.2.circlepath.circle",
-                    description: Text("订阅一个书源 JSON 网址，以后可以随时一键刷新重新导入")
-                )
+            Section {
+                officialSourceRow
+            } header: {
+                Text("官方源")
+            } footer: {
+                Text("内置在 App 里，每个书源都用拾光自己的引擎完整测过「搜索 → 详情 → 目录 → 正文」。导入前可以挑选要哪些。")
             }
-            ForEach(subscriptions) { subscription in
-                subscriptionRow(subscription)
+            Section("我的订阅") {
+                if subscriptions.isEmpty {
+                    ContentUnavailableView(
+                        "还没有订阅", systemImage: "arrow.triangle.2.circlepath.circle",
+                        description: Text("订阅一个书源 JSON 网址，以后可以随时一键刷新重新导入")
+                    )
+                }
+                ForEach(subscriptions) { subscription in
+                    subscriptionRow(subscription)
+                }
+                .onDelete(perform: delete)
             }
-            .onDelete(perform: delete)
         }
         .navigationTitle("书源订阅")
         .navigationBarTitleDisplayMode(.inline)
@@ -42,7 +56,61 @@ struct SourceSubscriptionListView: View {
         } message: {
             Text(resultMessage ?? "")
         }
+        // Result alert from onDismiss: presenting it while the preview sheet is still animating
+        // away would silently fail.
+        .sheet(item: $pendingOfficialImport, onDismiss: {
+            resultMessage = officialImportResult
+            officialImportResult = nil
+        }) { pending in
+            SourceImportPreviewView(plan: pending.plan) { sources in
+                do {
+                    let (inserted, updated) = try await env.bookSourceStore.importSources(sources)
+                    officialLastImport = Date().timeIntervalSince1970
+                    officialImportResult = "官方书源：新增 \(inserted) 个，更新 \(updated) 个"
+                } catch {
+                    officialImportResult = "导入失败: \(error)"
+                }
+            }
+        }
         .task { await reload() }
+        .task { officialSourceCount = try? await OfficialBookSources.load().count }
+    }
+
+    private var officialSourceRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("拾光官方书源").font(.headline)
+                Text(officialSourceCount.map { "\($0) 个已校验书源 · 随 App 更新" } ?? "内置书源")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if officialLastImport > 0 {
+                    Text("上次导入: \(Date(timeIntervalSince1970: officialLastImport).formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if isLoadingOfficial {
+                ProgressView()
+            } else {
+                Button(officialLastImport > 0 ? "更新" : "导入") {
+                    Task { await prepareOfficialImport() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private func prepareOfficialImport() async {
+        isLoadingOfficial = true
+        defer { isLoadingOfficial = false }
+        do {
+            let sources = try await OfficialBookSources.load()
+            let installed = try await env.bookSourceStore.all()
+            pendingOfficialImport = PendingSourceImport(plan: SourceImportPlan(incoming: sources, installed: installed))
+        } catch {
+            resultMessage = "读取官方书源失败: \(error)"
+        }
     }
 
     @ToolbarContentBuilder
@@ -160,6 +228,27 @@ struct SourceSubscriptionListView: View {
         } catch {
             return .failure("\(error)")
         }
+    }
+}
+
+/// The 官方书源 bundled as `YueDuApp/Resources/OfficialBookSources.json`: a curated set picked
+/// out of public Legado collections by `Tools/SourceSurvey`, which runs every candidate through
+/// this app's own engine (search → detail → toc → content) and keeps only the ones that pass.
+enum OfficialBookSources {
+    static let lastImportKey = "officialSources.lastImport"
+
+    enum LoadError: Error, CustomStringConvertible {
+        case missing
+        var description: String { "App 里没有找到官方书源文件" }
+    }
+
+    static func load() async throws -> [BookSource] {
+        guard let url = Bundle.main.url(forResource: "OfficialBookSources", withExtension: "json") else {
+            throw LoadError.missing
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try BookSourceImportDecoder.decode(from: Data(contentsOf: url))
+        }.value
     }
 }
 
