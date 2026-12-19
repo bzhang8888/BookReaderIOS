@@ -281,8 +281,26 @@ public enum XPathEvaluator {
         return .tag(trimmed)
     }
 
+    /// `position() > 5` / `@class = "a"` -> `position()>5` / `@class="a"`; quoted text kept as is.
+    private static func removingSpacesOutsideQuotes(_ text: String) -> String {
+        var result = ""
+        var quote: Character?
+        for char in text {
+            if let open = quote {
+                if char == open { quote = nil }
+                result.append(char)
+            } else if char == "\"" || char == "'" {
+                quote = char
+                result.append(char)
+            } else if !char.isWhitespace {
+                result.append(char)
+            }
+        }
+        return result
+    }
+
     private static func parsePredicate(_ group: String) throws -> PredicateKind {
-        let trimmed = group.trimmingCharacters(in: .whitespaces)
+        let trimmed = removingSpacesOutsideQuotes(group)
 
         if let n = Int(trimmed) { return .index(n) }
         if trimmed == "last()" { return .last }

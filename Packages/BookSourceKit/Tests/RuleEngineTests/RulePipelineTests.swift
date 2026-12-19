@@ -105,4 +105,14 @@ final class RulePipelineTests: XCTestCase {
         let items = try RuleEngine.extractItems("$.data", from: content)
         XCTAssertEqual(items.count, 1)
     }
+
+    func testJSPieceThatIsOnlyARegexSuffix() throws {
+        let content = try RuleContent.parse(body: "<p class='k'>玄幻、仙侠</p>", baseURL: "https://a.test/")
+        XCTAssertEqual(try RuleEngine.extractString("class.k@text<js>##、##,</js>", from: content), "玄幻,仙侠")
+    }
+
+    func testXPathPredicateWithSpaces() throws {
+        let content = try RuleContent.parse(body: "<ul><li>1</li><li>2</li><li>3</li></ul>", baseURL: "https://a.test/")
+        XCTAssertEqual(try RuleEngine.extractStringList("//li[position() > 1]/text()", from: content), ["2", "3"])
+    }
 }

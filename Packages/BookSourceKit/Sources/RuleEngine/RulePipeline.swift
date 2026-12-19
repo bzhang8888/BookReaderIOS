@@ -188,6 +188,12 @@ extension RuleEngine {
             }
             let base = try current.asContent(baseURL: context.baseURL)
             return .strings(try evaluateRuleSegment(rule, content: base, context: context))
+        case .js(let code) where code.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("##"):
+            // `<js>##pattern##replacement</js>`: Legado splits `##` off every piece, so a JS piece
+            // that is only a regex suffix just purifies the current text.
+            let (_, suffix) = RegexSuffixParser.extract(from: code.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard let suffix else { return current }
+            return .strings(current.asStrings().map { RegexSuffixParser.apply(suffix, to: $0) })
         case .js(let code):
             // Legado fills `{{ }}` (and `@get`) in JS source before running it, e.g.
             // `params={'id':{{$.id}}}` -- the value is pasted into the code as text.
