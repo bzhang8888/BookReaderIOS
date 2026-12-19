@@ -1,0 +1,55 @@
+name: Source Survey
+
+# Manually triggered. Checks public Legado book-source collections with 拾光's own engine on
+# macOS, where JavaScriptCore is available -- the Windows dev machine can only check sources
+# without JS. Results are uploaded as a short-lived artifact and picked up with
+# Tools/SourceSurvey/select.py to build the bundled 官方书源.
+on:
+  workflow_dispatch:
+    inputs:
+      collections:
+        description: "书源合集 ID（空格分隔，yck2027 源仓库的 shuyuans 编号）"
+        required: true
+        default: "1369 1358 1350 1340 1336 1335 1331 1265 1255"
+      concurrency:
+        description: "同时检查的书源数"
+        required: true
+        default: "24"
+
+jobs:
+  survey:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download collections
+        run: |
+          mkdir -p survey-in
+          for id in ${{ inputs.collections }}; do
+            curl -sL -A "Mozilla/5.0" --max-time 180 -o "survey-in/$id.json" \
+              "https://www.yck2027.vip/yuedu/shuyuans/json/id/$id.json" || echo "download $id failed"
+          done
+          ls -la survey-in
+
+      - name: Build SourceSurvey
+        working-directory: Tools/SourceSurvey
+        run: swift build -c release
+
+      - name: Check sources
+        working-directory: Tools/SourceSurvey
+        env:
+          SURVEY_CONCURRENCY: ${{ inputs.concurrency }}
+          SURVEY_TIMEOUT: "90"
+        run: .build/release/SourceSurvey ../../survey-out ../../survey-in/*.json
+
+      - name: Summary
+        run: |
+          echo "total lines: $(wc -l < survey-out/results.jsonl)"
+          echo "passed: $(grep -c '"ok":true' survey-out/results.jsonl || true)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: survey-results
+          path: survey-out
+          retention-days: 1

@@ -44,13 +44,14 @@ final class CapabilityScannerTests: XCTestCase {
         XCTAssertTrue(report.issues.contains { $0.field == "ruleContent.webJs" })
     }
 
-    func testPreUpdateJsFieldIsFlagged() {
+    /// preUpdateJs runs where JavaScriptCore exists and is only flagged elsewhere.
+    func testPreUpdateJsFieldIsFlaggedOnlyWithoutJS() {
         var toc = TocRule()
         toc.chapterList = "@css:.toc li"
         toc.preUpdateJs = "someFunction()"
 
         let report = CapabilityScanner.scan(makeSource(toc: toc))
-        XCTAssertTrue(report.issues.contains { $0.field == "ruleToc.preUpdateJs" })
+        XCTAssertEqual(report.issues.contains { $0.field == "ruleToc.preUpdateJs" }, !JSRuntime.isAvailable)
     }
 
     func testNonTextSourceTypeIsFlagged() {
@@ -58,14 +59,25 @@ final class CapabilityScannerTests: XCTestCase {
         XCTAssertTrue(report.issues.contains { $0.field == "bookSourceType" })
     }
 
-    func testUnsupportedRuleSyntaxIsReportedWithReason() {
+    func testEmbeddedJSIsReportedOnlyWithoutJavaScriptCore() {
         var search = SearchRule()
-        search.name = "@css:.name{{result.trim()}}" // embedded JS, not yet implemented
+        search.name = "@css:.name{{result.trim()}}"
 
         let report = CapabilityScanner.scan(makeSource(search: search))
         let issue = report.issues.first { $0.field == "ruleSearch.name" }
-        XCTAssertNotNil(issue)
-        XCTAssertTrue(issue!.reason.contains("not yet implemented"))
+        if JSRuntime.isAvailable {
+            XCTAssertNil(issue)
+        } else {
+            XCTAssertEqual(issue?.reason.contains("not yet implemented"), true)
+        }
+    }
+
+    func testBrokenRuleSyntaxIsReportedWithReason() {
+        var search = SearchRule()
+        search.name = "@XPath://div[not(@x)]/text()"
+
+        let report = CapabilityScanner.scan(makeSource(search: search))
+        XCTAssertNotNil(report.issues.first { $0.field == "ruleSearch.name" })
     }
 
     func testListRulePrefixIsStrippedBeforeChecking() {
