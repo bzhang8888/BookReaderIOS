@@ -45,4 +45,16 @@ final class LegadoSyntaxCoverageTests: XCTestCase {
         XCTAssertEqual(try strings("$.data.data[0,2].id", json), ["1", "3"])
         XCTAssertEqual(try strings("$.data.data[0]['id','name']", json), ["1", "v"])
     }
+
+    /// `$.data.bookList` (no `[*]`) lists the array's elements, even when there is only one.
+    func testJSONListRuleWithoutWildcardListsTheArrayElements() throws {
+        let one = #"{"data":{"bookList":[{"sourceId":"hy_1","tags":["a","b"]}]}}"#
+        let items = try RuleEngine.extractItems("$.data.bookList", from: RuleContent.parse(body: one, baseURL: "https://x.com/"))
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(try RuleEngine.extractString("sourceId", from: items[0]), "hy_1")
+        XCTAssertEqual(try RuleEngine.extractStringList("$.tags", from: items[0]), ["a", "b"])
+        let two = #"{"list":[{"n":1},{"n":2}]}"#
+        XCTAssertEqual(try RuleEngine.extractItems("$.list", from: RuleContent.parse(body: two, baseURL: "https://x.com/")).count, 2)
+        XCTAssertEqual(try RuleEngine.extractItems("list", from: RuleContent.parse(body: two, baseURL: "https://x.com/")).count, 2)
+    }
 }

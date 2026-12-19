@@ -82,6 +82,11 @@ public enum RuleEngine {
                 throw RuleEngineError.invalidRule("JSON rule applied to non-JSON content")
             }
             let values = JSONPathEvaluator.extractValues(parsed.selector, from: root)
+            // Legado's JsonPath read of `$.data.list` returns the List itself, whose elements are
+            // the items -- the same as `$.data.list[*]`.
+            if values.count == 1, case .array(let elements) = values[0] {
+                return elements.map { RuleContent.json($0) }
+            }
             return values.map { RuleContent.json($0) }
 
         case .allInOneRegex:

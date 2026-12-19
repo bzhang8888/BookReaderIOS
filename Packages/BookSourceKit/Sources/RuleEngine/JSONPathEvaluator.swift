@@ -21,8 +21,13 @@ public enum JSONPathEvaluator {
         return apply(segments, to: root)
     }
 
+    /// Scalars as text; an array of scalars contributes each of its elements (Legado's
+    /// getStringList of `$.tags` lists the tags).
     public static func extractStrings(_ path: String, from root: JSONValue) -> [String] {
-        extractValues(path, from: root).compactMap { $0.stringValue }
+        extractValues(path, from: root).flatMap { value -> [String] in
+            if case .array(let elements) = value { return elements.compactMap { $0.stringValue } }
+            return value.stringValue.map { [$0] } ?? []
+        }
     }
 
     // MARK: - Parsing
