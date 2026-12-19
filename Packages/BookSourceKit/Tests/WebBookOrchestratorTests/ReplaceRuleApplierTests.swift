@@ -190,3 +190,41 @@ final class ReplaceRuleApplierTitleTests: XCTestCase {
         XCTAssertEqual(ReplaceRuleApplier.applyToTitles(rules, titles: ["x"], bookName: "", sourceUrl: ""), ["x"])
     }
 }
+
+final class TimedRegexReplaceTests: XCTestCase {
+    func testMatchesStringByReplacingMatchesForNormalPatterns() throws {
+        let cases: [(String, String, String)] = [
+            (#"(\d+)"#, "第12章 和 第3节", "[$1]"),
+            (#"\s+"#, "a  b\t\tc", " "),
+            ("x", "no match here", "y"),
+            (#"^"#, "line1\nline2", ">")
+        ]
+        for (pattern, text, template) in cases {
+            let regex = try NSRegularExpression(pattern: pattern)
+            let expected = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+            guard case let .replaced(result, _) = TimedRegexReplace.replace(regex, in: text, template: template) else {
+                return XCTFail("timed out on \(pattern)")
+            }
+            XCTAssertEqual(result, expected, pattern)
+        }
+    }
+
+    func testCatastrophicBacktrackingTimesOutInsteadOfHanging() throws {
+        let regex = try NSRegularExpression(pattern: "(a+)+$")
+        let text = String(repeating: "a", count: 40) + "b"
+        let start = Date()
+        XCTAssertEqual(TimedRegexReplace.replace(regex, in: text, template: "", limit: 0.3), .timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    func testTimedOutRuleIsSkippedAndLaterRulesStillRun() {
+        let rules = [
+            ReplaceRule(name: "炸", pattern: "(a+)+$", order: 1),
+            ReplaceRule(name: "正常", pattern: "b", replacement: "B", order: 2)
+        ]
+        let text = String(repeating: "a", count: 40) + "b"
+        let output = ReplaceRuleApplier.applyReportingMatches(rules, to: text, bookName: "", sourceUrl: "")
+        XCTAssertEqual(output.result, String(repeating: "a", count: 40) + "B")
+        XCTAssertEqual(output.matchedRules.map(\.name), ["正常"])
+    }
+}

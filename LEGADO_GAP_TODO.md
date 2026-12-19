@@ -108,7 +108,7 @@
 
 ## P3 · 工作量较大 / 建议先用 CI 验证 / 需要真机（6 项）
 
-- [ ] **[净化规则] 正则超时保护（ReDoS 防护）** —— 设计需谨慎。`ReplaceRuleApplier.swift`
+- [x] **[净化规则] 正则超时保护（ReDoS 防护）** —— `TimedRegexReplace`：用 `NSRegularExpression` 的 `.reportProgress` 回调检查时间，单条规则超过 1 秒就中止并跳过（原文保留，后面的规则照常执行），`ReplaceRuleApplier` 的正文和标题净化都走它。高亮规则、全文搜索里的用户正则还没加同样的保护
 - [x] **[本地书籍] 本地书库每次翻页都整份重写 JSON** —— `LocalBookStore`：阅读进度改存独立的小文件 `local_books_progress.json`，翻页只写它；`all()` 读取时合并回去（对外接口不变，备份照常带进度），旧版存在书库文件里的进度在写入新进度前继续生效；删除/替换内容时清掉对应进度
 - [x] **[应用锁] 切后台生成多任务预览截图的时间窗口疑似有泄露风险** —— `PrivacyCover.swift`：开了应用锁时，在 `.inactive`（早于截图）就用一个层级最高的独立 UIWindow 盖住全部内容（连 `.sheet` 也盖住），`.active` 时移除；上锁时机仍是 `.background`。**还需要真机确认多任务界面里看到的是遮罩**
 - [ ] **[封面相册] 跟 Legado 真正的封面相册功能差距较大**（多组管理+ZIP导入导出+默认图池）—— `CoverGalleryManagementView.swift`

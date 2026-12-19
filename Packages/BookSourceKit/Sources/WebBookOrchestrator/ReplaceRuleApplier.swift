@@ -35,11 +35,16 @@ public enum ReplaceRuleApplier {
             guard !rule.pattern.isEmpty else { continue }
             if rule.isRegex {
                 guard let regex = try? NSRegularExpression(pattern: rule.pattern) else { continue }
-                let range = NSRange(result.startIndex..., in: result)
-                if regex.firstMatch(in: result, range: range) != nil {
-                    matched.append(rule)
+                // A rule that blows its time limit (catastrophic backtracking) is skipped as if it
+                // didn't match, leaving the text as the previous rules left it -- see
+                // `TimedRegexReplace`.
+                switch TimedRegexReplace.replace(regex, in: result, template: rule.replacement) {
+                case let .replaced(replaced, didMatch):
+                    if didMatch { matched.append(rule) }
+                    result = replaced
+                case .timedOut:
+                    continue
                 }
-                result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: rule.replacement)
             } else {
                 if result.contains(rule.pattern) {
                     matched.append(rule)
@@ -75,9 +80,9 @@ public enum ReplaceRuleApplier {
             for step in steps {
                 switch step {
                 case let .regex(regex, template):
-                    result = regex.stringByReplacingMatches(
-                        in: result, range: NSRange(result.startIndex..., in: result), withTemplate: template
-                    )
+                    if case let .replaced(replaced, _) = TimedRegexReplace.replace(regex, in: result, template: template) {
+                        result = replaced
+                    }
                 case let .literal(pattern, replacement):
                     result = result.replacingOccurrences(of: pattern, with: replacement)
                 }
