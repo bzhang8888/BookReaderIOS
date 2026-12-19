@@ -42,4 +42,46 @@ enum TimedRegexReplace {
         pieces.append(ns.substring(from: lastEnd))
         return .replaced(pieces.joined(), matched: true)
     }
+
+    /// All matches, or nil if the time limit ran out first -- for the other places user-written
+    /// patterns run (highlight rules, TXT split rules, full-text search, tag-group rules).
+    static func matches(
+        _ regex: NSRegularExpression, in text: String, limit: TimeInterval = defaultLimit
+    ) -> [NSTextCheckingResult]? {
+        var results: [NSTextCheckingResult] = []
+        var timedOut = false
+        let deadline = Date().addingTimeInterval(limit)
+        regex.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(location: 0, length: (text as NSString).length)) { result, _, stop in
+            if Date() > deadline {
+                timedOut = true
+                stop.pointee = true
+                return
+            }
+            if let result { results.append(result) }
+        }
+        return timedOut ? nil : results
+    }
+
+    enum FirstMatch {
+        case found(NSTextCheckingResult)
+        case none
+        case timedOut
+    }
+
+    static func firstMatch(_ regex: NSRegularExpression, in text: String, limit: TimeInterval = defaultLimit) -> FirstMatch {
+        var found: NSTextCheckingResult?
+        var timedOut = false
+        let deadline = Date().addingTimeInterval(limit)
+        regex.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(location: 0, length: (text as NSString).length)) { result, _, stop in
+            if let result {
+                found = result
+                stop.pointee = true
+            } else if Date() > deadline {
+                timedOut = true
+                stop.pointee = true
+            }
+        }
+        if let found { return .found(found) }
+        return timedOut ? .timedOut : .none
+    }
 }

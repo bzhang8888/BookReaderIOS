@@ -53,9 +53,12 @@ public enum ChapterContentSearch {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
         var results: [ChapterSearchMatch] = []
         for chapter in chapters {
-            let nsText = chapter.text as NSString
-            guard let match = regex.firstMatch(in: chapter.text, range: NSRange(location: 0, length: nsText.length)),
-                  let range = Range(match.range, in: chapter.text) else { continue }
+            // A pattern that blows the time limit on one chapter will on the rest too; stop the
+            // whole search instead of paying the limit once per chapter (a 2,000-chapter book would
+            // otherwise hang for half an hour) and return what was found so far.
+            let outcome = TimedRegexReplace.firstMatch(regex, in: chapter.text)
+            if case .timedOut = outcome { break }
+            guard case let .found(match) = outcome, let range = Range(match.range, in: chapter.text) else { continue }
             results.append(ChapterSearchMatch(
                 chapterIndex: chapter.index, chapterTitle: chapter.title,
                 snippet: snippet(in: chapter.text, around: range)

@@ -228,3 +228,39 @@ final class TimedRegexReplaceTests: XCTestCase {
         XCTAssertEqual(output.matchedRules.map(\.name), ["正常"])
     }
 }
+
+/// The other user-regex call sites get the same runaway-pattern protection as purification rules.
+final class UserRegexTimeoutTests: XCTestCase {
+    private let evilPattern = "(a+)+$"
+    private let evilText = String(repeating: "a", count: 40) + "b"
+
+    func testRunawayHighlightRuleIsSkippedOthersStillApply() {
+        let rules = [
+            HighlightRule(name: "炸", pattern: evilPattern),
+            HighlightRule(name: "正常", pattern: "b")
+        ]
+        let segments = HighlightRuleApplier.segments(rules, in: evilText)
+        XCTAssertEqual(segments.map(\.text).joined(), evilText)
+        XCTAssertEqual(segments.last?.text, "b")
+        XCTAssertEqual(segments.last?.rule?.name, "正常")
+    }
+
+    func testRunawaySearchStopsInsteadOfTimingOutOncePerChapter() {
+        let chapters = (0..<50).map { (index: $0, title: "第\($0)章", text: evilText) }
+        let start = Date()
+        let results = ChapterContentSearch.search(chapters: chapters, keyword: evilPattern, isRegex: true)
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)  // one limit, not fifty
+    }
+
+    func testRunawaySplitRuleFallsBackToTheNextRule() {
+        let text = "第一章 开始\n" + evilText + "\n第二章 继续\n内容"
+        let chapters = TxtChapterSplitter.splitTryingRules(text, rules: ["^(a+)+$"], fallbackTitle: "书")
+        XCTAssertEqual(chapters.map(\.title), ["第一章 开始", "第二章 继续"])
+    }
+
+    func testRunawayTagRuleIsSkipped() {
+        let rules = [TagGroupRule(groupName: "炸", pattern: evilPattern), TagGroupRule(groupName: "玄幻", pattern: "b$")]
+        XCTAssertEqual(TagGroupRuleApplier.matchGroup(rules, name: evilText, author: nil, intro: nil), "玄幻")
+    }
+}

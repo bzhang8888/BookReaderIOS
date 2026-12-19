@@ -9,8 +9,7 @@ public enum TagGroupRuleApplier {
         let haystack = [name, author, intro].compactMap { $0 }.joined(separator: "\n")
         for rule in rules where rule.enabled {
             guard !rule.pattern.isEmpty, let regex = try? NSRegularExpression(pattern: rule.pattern) else { continue }
-            let nsHaystack = haystack as NSString
-            if regex.firstMatch(in: haystack, range: NSRange(location: 0, length: nsHaystack.length)) != nil {
+            if case .found = TimedRegexReplace.firstMatch(regex, in: haystack) {
                 return rule.groupName
             }
         }

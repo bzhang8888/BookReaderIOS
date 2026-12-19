@@ -42,7 +42,10 @@ public enum TxtChapterSplitter {
             return [Chapter(title: fallbackTitle, text: text)]
         }
         let nsText = text as NSString
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        // User-written split rules run over the whole book; one that backtracks catastrophically is
+        // treated like a rule that matched nothing (so `splitTryingRules` moves on) instead of
+        // hanging the import. A longer limit than per-chapter rules since this scans a whole novel.
+        let matches = TimedRegexReplace.matches(regex, in: text, limit: 5) ?? []
         guard !matches.isEmpty else {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? [] : [Chapter(title: fallbackTitle, text: text)]

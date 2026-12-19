@@ -30,8 +30,9 @@ public enum HighlightRuleApplier {
         var matches: [(range: Range<String.Index>, rule: HighlightRule)] = []
         for rule in rules where rule.enabled && rule.applies(toTitle: isTitle) {
             guard !rule.pattern.isEmpty, let regex = try? NSRegularExpression(pattern: rule.pattern) else { continue }
-            let nsText = text as NSString
-            let found = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+            // A runaway pattern (catastrophic backtracking) is skipped rather than freezing the
+            // reader -- see `TimedRegexReplace`.
+            guard let found = TimedRegexReplace.matches(regex, in: text) else { continue }
             for match in found {
                 if let range = Range(match.range, in: text) {
                     matches.append((range, rule))
