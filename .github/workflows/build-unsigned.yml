@@ -66,7 +66,7 @@ jobs:
           test -f "$APP/YueDu" || { echo "::error::YueDu executable missing"; exit 1; }
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
           echo "Bundle ID: $BUNDLE_ID"
-          test "$BUNDLE_ID" = "com.bzhang88.yuedu" || { echo "::error::unexpected bundle id $BUNDLE_ID"; exit 1; }
+          test "$BUNDLE_ID" = "com.bzhang8888.yuedu" || { echo "::error::unexpected bundle id $BUNDLE_ID"; exit 1; }
           echo "IPA structure OK"
 
       - name: Upload IPA artifact
@@ -105,8 +105,8 @@ jobs:
             "apps": [
               {
                 "name": "拾光",
-                "bundleIdentifier": "com.bzhang88.yuedu",
-                "developerName": "bzhang88",
+                "bundleIdentifier": "com.bzhang8888.yuedu",
+                "developerName": "bzhang8888",
                 "subtitle": "书源阅读器",
                 "localizedDescription": "从零开始写的书源阅读器，兼容 Legado 的书源规则格式。",
                 "iconURL": "https://raw.githubusercontent.com/${{ github.repository }}/master/YueDuApp/AppIcon.png",

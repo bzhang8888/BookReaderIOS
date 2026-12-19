@@ -46,8 +46,8 @@ jobs:
           for entry in "${TABS[@]}"; do
             INDEX="${entry%%:*}"
             NAME="${entry##*:}"
-            xcrun simctl terminate "$DEVICE_ID" com.bzhang88.yuedu || true
-            xcrun simctl launch "$DEVICE_ID" com.bzhang88.yuedu -selectedTabIndex "$INDEX"
+            xcrun simctl terminate "$DEVICE_ID" com.bzhang8888.yuedu || true
+            xcrun simctl launch "$DEVICE_ID" com.bzhang8888.yuedu -selectedTabIndex "$INDEX"
             sleep 6
             xcrun simctl io "$DEVICE_ID" screenshot "screenshots/${INDEX}-${NAME}.png"
           done
@@ -55,8 +55,8 @@ jobs:
           # Reader screen: not a root tab, so it needs a screen-specific launch argument (see
           # RootView.uiTestingScreen) with a hardcoded sample book rather than -selectedTabIndex --
           # this is the first screenshot all session to actually show what reading text looks like.
-          xcrun simctl terminate "$DEVICE_ID" com.bzhang88.yuedu || true
-          xcrun simctl launch "$DEVICE_ID" com.bzhang88.yuedu -uiTestingScreen localReader
+          xcrun simctl terminate "$DEVICE_ID" com.bzhang8888.yuedu || true
+          xcrun simctl launch "$DEVICE_ID" com.bzhang8888.yuedu -uiTestingScreen localReader
           sleep 6
           xcrun simctl io "$DEVICE_ID" screenshot "screenshots/4-reader.png"
 
@@ -64,8 +64,8 @@ jobs:
           # via `startWithTocOpen` since CI can't tap the 目录 button itself. Otherwise this new
           # drawer would be, like everything else in this app, written and shipped without ever
           # actually being seen.
-          xcrun simctl terminate "$DEVICE_ID" com.bzhang88.yuedu || true
-          xcrun simctl launch "$DEVICE_ID" com.bzhang88.yuedu -uiTestingScreen localReaderToc
+          xcrun simctl terminate "$DEVICE_ID" com.bzhang8888.yuedu || true
+          xcrun simctl launch "$DEVICE_ID" com.bzhang8888.yuedu -uiTestingScreen localReaderToc
           sleep 6
           xcrun simctl io "$DEVICE_ID" screenshot "screenshots/5-reader-toc-drawer.png"
 
