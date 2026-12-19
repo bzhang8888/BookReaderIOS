@@ -28,6 +28,12 @@ struct ShelfView: View {
     @EnvironmentObject private var env: AppEnvironment
     @State private var books: [ShelfBook] = []
     @AppStorage("shelf.sortOption") private var sortOption: ShelfSortOption = .recentlyRead
+    @AppStorage(ShelfDisplaySettings.groupModeKey) private var groupMode: ShelfGroupDisplayMode = .sections
+    @AppStorage(ShelfDisplaySettings.selectedTabKey) private var selectedTabRaw = ShelfGroupTab.all.rawValue
+    @AppStorage(ShelfDisplaySettings.showCoverKey) private var showCover = true
+    @AppStorage(ShelfDisplaySettings.showUnreadKey) private var showUnread = true
+    @AppStorage(ShelfDisplaySettings.showLatestChapterKey) private var showLatestChapter = true
+    @State private var isShowingDisplaySettings = false
     @State private var changeSourceTarget: ShelfBook?
     @State private var detailTarget: ShelfBook?
     @State private var groupPickerTarget: ShelfBook?
@@ -95,29 +101,30 @@ struct ShelfView: View {
         return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    private var groupTabs: [ShelfGroupTab] {
+        ShelfGroupTabs.tabs(books: books, registeredGroups: registeredGroupNames)
+    }
+
+    /// Falls back to 全部 when the remembered tab's group no longer exists (renamed/deleted).
+    private var selectedTab: ShelfGroupTab {
+        let tab = ShelfGroupTab(rawValue: selectedTabRaw)
+        return groupTabs.contains(tab) ? tab : .all
+    }
+
+    private var showsTabBar: Bool { groupMode == .tabs && hasAnyGroup }
+
+    /// The books the flat (non-sectioned) list shows: every book, or just the selected tab's.
+    private var visibleBooks: [ShelfBook] {
+        showsTabBar ? ShelfGroupTabs.filter(books, by: selectedTab) : books
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                if books.isEmpty {
-                    ContentUnavailableView(
-                        "书架是空的", systemImage: "books.vertical",
-                        description: Text("点右上角搜索图标找一本书，加入书架")
-                    )
-                } else if hasAnyGroup {
-                    ForEach(groupedSections, id: \.key) { section in
-                        Section(header: Text(section.key)) {
-                            ForEach(section.books) { book in
-                                bookRow(book)
-                            }
-                            .onDelete(perform: isSelecting ? nil : { offsets in delete(offsets.map { section.books[$0] }) })
-                        }
-                    }
-                } else {
-                    ForEach(books) { book in
-                        bookRow(book)
-                    }
-                    .onDelete(perform: isSelecting ? nil : { offsets in delete(offsets.map { books[$0] }) })
-                }
+                shelfListContent
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if showsTabBar { groupTabBar }
             }
             .navigationTitle("书架")
             .toolbar { toolbarContent }
@@ -180,6 +187,9 @@ struct ShelfView: View {
             .sheet(isPresented: $isShowingAddByUrl) {
                 AddBookByUrlView { await reload() }
             }
+            .sheet(isPresented: $isShowingDisplaySettings) {
+                ShelfDisplaySettingsView()
+            }
             .confirmationDialog(
                 "确定要删除选中的 \(selectedBookUrls.count) 本书吗？", isPresented: $isShowingBatchDeleteConfirm,
                 titleVisibility: .visible
@@ -204,6 +214,60 @@ struct ShelfView: View {
                 Text(updateCheckSummary ?? "")
             }
         }
+    }
+
+    @ViewBuilder
+    private var shelfListContent: some View {
+        if books.isEmpty {
+            ContentUnavailableView(
+                "书架是空的", systemImage: "books.vertical",
+                description: Text("点右上角搜索图标找一本书，加入书架")
+            )
+        } else if groupMode == .sections && hasAnyGroup {
+            ForEach(groupedSections, id: \.key) { section in
+                Section(header: Text(section.key)) {
+                    ForEach(section.books) { book in
+                        bookRow(book)
+                    }
+                    .onDelete(perform: isSelecting ? nil : { offsets in delete(offsets.map { section.books[$0] }) })
+                }
+            }
+        } else {
+            let shown = visibleBooks
+            ForEach(shown) { book in
+                bookRow(book)
+            }
+            .onDelete(perform: isSelecting ? nil : { offsets in delete(offsets.map { shown[$0] }) })
+            if shown.isEmpty {
+                Text("这个分组里还没有书").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Legado's bookshelf group `TabLayout`: horizontally scrolling chips above the list.
+    private var groupTabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(groupTabs, id: \.self) { tab in
+                    let isSelected = tab == selectedTab
+                    Button {
+                        selectedTabRaw = tab.rawValue
+                        selectedBookUrls.removeAll()
+                    } label: {
+                        Text(tab.displayName)
+                            .font(.subheadline)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .background(.bar)
     }
 
     // Broken out of `body` into its own `@ToolbarContentBuilder` property (rather than inlined in
@@ -288,6 +352,13 @@ struct ShelfView: View {
             }
         }
         ToolbarItem(placement: .primaryAction) {
+            Button {
+                isShowingDisplaySettings = true
+            } label: {
+                Label("书架显示设置", systemImage: "slider.horizontal.3")
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
             Menu {
                 ForEach(ShelfSortOption.allCases) { option in
                     Button {
@@ -316,10 +387,10 @@ struct ShelfView: View {
             // Real gap found comparing against Legado: selection mode had no 全选/反选 -- only
             // tapping rows one at a time. `books.isEmpty` guards against toggling on/off with
             // nothing to select.
-            Button(selectedBookUrls.count == books.count && !books.isEmpty ? "取消全选" : "全选") {
+            Button(selectedBookUrls.count == visibleBooks.count && !visibleBooks.isEmpty ? "取消全选" : "全选") {
                 toggleSelectAll()
             }
-            .disabled(books.isEmpty)
+            .disabled(visibleBooks.isEmpty)
             Text("已选 \(selectedBookUrls.count) 本")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -465,67 +536,80 @@ struct ShelfView: View {
     @ViewBuilder
     private func bookRowContent(_ book: ShelfBook) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            ZStack(alignment: .topTrailing) {
-                AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
-                    if let image = phase.image {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Rectangle()
-                            .fill(.quaternary)
-                            .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }
-                    }
-                }
-                .frame(width: 56, height: 78)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-
-                if let unread = unreadCount(for: book), unread > 0 {
-                    Text(unread > 99 ? "99+" : "\(unread)")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.red, in: Capsule())
-                        .offset(x: 6, y: -6)
-                }
+            if showCover {
+                coverThumbnail(book)
             }
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    if book.pinnedAt != nil {
-                        Image(systemName: "pin.fill")
-                            .font(.caption)
-                            .foregroundStyle(Color.indigo)
-                            .accessibilityLabel("已置顶")
-                    }
-                    Text(book.name).font(.headline).lineLimit(1)
-                    if updatingBookUrls.contains(book.bookUrl) {
-                        ProgressView().controlSize(.mini)
-                    }
-                    if !book.groups.isEmpty {
-                        // Every group this book belongs to, not just whichever section it's
-                        // currently being rendered under -- a book filed under both "玄幻" and
-                        // "在读" shows both here regardless of which of those two sections drew it.
-                        Text(book.groups.joined(separator: "、"))
-                            .font(.caption2)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.15), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
-                            .lineLimit(1)
-                    }
-                }
-                if let author = book.author, !author.isEmpty {
-                    shelfInfoRow(icon: "person.fill", text: author)
-                }
-                if let title = book.lastReadChapterTitle {
-                    shelfInfoRow(icon: "clock", text: "上次读到: \(title)")
-                }
-                if let last = book.lastChapterTitle, !last.isEmpty {
-                    shelfInfoRow(icon: "text.book.closed", text: "最新: \(last)")
-                }
-            }
+            bookRowText(book)
         }
         .padding(.vertical, 2)
+    }
+
+    private func coverThumbnail(_ book: ShelfBook) -> some View {
+        ZStack(alignment: .topTrailing) {
+            AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
+                if let image = phase.image {
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }
+                }
+            }
+            .frame(width: 56, height: 78)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+
+            if showUnread, let unread = unreadCount(for: book), unread > 0 {
+                Text(unread > 99 ? "99+" : "\(unread)")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.red, in: Capsule())
+                    .offset(x: 6, y: -6)
+            }
+        }
+    }
+
+    private func bookRowText(_ book: ShelfBook) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if book.pinnedAt != nil {
+                    Image(systemName: "pin.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.indigo)
+                        .accessibilityLabel("已置顶")
+                }
+                Text(book.name).font(.headline).lineLimit(1)
+                if updatingBookUrls.contains(book.bookUrl) {
+                    ProgressView().controlSize(.mini)
+                }
+                if !book.groups.isEmpty {
+                    // Every group this book belongs to, not just whichever section it's
+                    // currently being rendered under -- a book filed under both "玄幻" and
+                    // "在读" shows both here regardless of which of those two sections drew it.
+                    Text(book.groups.joined(separator: "、"))
+                        .font(.caption2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                }
+            }
+            if let author = book.author, !author.isEmpty {
+                shelfInfoRow(icon: "person.fill", text: author)
+            }
+            if let title = book.lastReadChapterTitle {
+                shelfInfoRow(icon: "clock", text: "上次读到: \(title)")
+            }
+            if showLatestChapter, let last = book.lastChapterTitle, !last.isEmpty {
+                shelfInfoRow(icon: "text.book.closed", text: "最新: \(last)")
+            }
+            // With the cover hidden the unread badge has nowhere to sit, so it moves inline.
+            if !showCover, showUnread, let unread = unreadCount(for: book), unread > 0 {
+                shelfInfoRow(icon: "circle.fill", text: "\(unread) 章未读")
+            }
+        }
     }
 
     private func shelfInfoRow(icon: String, text: String) -> some View {
@@ -553,11 +637,15 @@ struct ShelfView: View {
         }
     }
 
+    /// Scoped to the selected group tab in tab mode -- "全选" while looking at one group selecting
+    /// books hidden in other tabs would make a following batch delete/move hit books the user
+    /// can't see.
     private func toggleSelectAll() {
-        if selectedBookUrls.count == books.count {
+        let visible = visibleBooks
+        if selectedBookUrls.count == visible.count {
             selectedBookUrls.removeAll()
         } else {
-            selectedBookUrls = Set(books.map(\.bookUrl))
+            selectedBookUrls = Set(visible.map(\.bookUrl))
         }
     }
 
