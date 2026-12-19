@@ -78,6 +78,33 @@ final class WebDAVClientTests: XCTestCase {
         XCTAssertEqual(recorded[0].method, "GET")
     }
 
+    func testDownloadDataReturnsRawBytesWhenTheClientProvidesThem() async throws {
+        // GBK bytes for "中文" -- not valid UTF-8, so only the raw body can carry them intact.
+        let gbk = Data([0xD6, 0xD0, 0xCE, 0xC4])
+        let client = RecordingStubHTTPClient(responses: [
+            "https://dav.example.com/YueDu/a.txt": HTTPResponse(finalURL: "x", statusCode: 200, body: "garbled", rawBody: gbk),
+            "https://dav.example.com/YueDu/b.txt": HTTPResponse(finalURL: "x", statusCode: 200, body: "纯文本")
+        ])
+        let webdav = WebDAVClient(httpClient: client, config: config)
+        let raw = try await webdav.downloadData(path: "a.txt")
+        XCTAssertEqual(raw, gbk)
+        let fallback = try await webdav.downloadData(path: "b.txt")
+        XCTAssertEqual(fallback, Data("纯文本".utf8))
+    }
+
+    func testDownloadDataThrowsOnNonSuccessStatus() async throws {
+        let client = RecordingStubHTTPClient(responses: [
+            "https://dav.example.com/YueDu/missing.epub": HTTPResponse(finalURL: "x", statusCode: 404, body: "")
+        ])
+        let webdav = WebDAVClient(httpClient: client, config: config)
+        do {
+            _ = try await webdav.downloadData(path: "missing.epub")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? WebDAVClientError, .unexpectedStatus(404))
+        }
+    }
+
     func testMakeDirectoryTreats405AsAlreadyExistsNotAnError() async throws {
         let client = RecordingStubHTTPClient(responses: [
             "https://dav.example.com/YueDu/": HTTPResponse(finalURL: "x", statusCode: 405, body: "")

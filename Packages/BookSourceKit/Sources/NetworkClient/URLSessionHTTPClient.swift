@@ -45,7 +45,8 @@ public struct URLSessionHTTPClient: HTTPClient {
             finalURL: finalURL,
             statusCode: httpResponse?.statusCode ?? 0,
             body: body,
-            headers: headers
+            headers: headers,
+            rawBody: data
         )
     }
 }

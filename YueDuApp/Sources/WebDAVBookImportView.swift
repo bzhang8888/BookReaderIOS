@@ -3,7 +3,7 @@ import Persistence
 import NetworkClient
 import WebBookOrchestrator
 
-/// Browses a WebDAV folder to pick a .txt file to import as a local book -- distinct from WebDAV
+/// Browses a WebDAV folder to pick a .txt / .epub / .pdf file to import as a local book -- distinct from WebDAV
 /// *backup* (`BackupSettingsView`), which syncs the app's own data; this pulls in book files the
 /// user already has stored on their WebDAV server. Shares the same stored server URL/username
 /// (`@AppStorage("webdav.baseURL")`/`"webdav.username"`) and Keychain-stored password as backup,
@@ -19,6 +19,9 @@ struct WebDAVBookImportView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var isImporting = false
+    /// Result of the last import (success or failure) -- an alert, so a failed import no longer
+    /// replaces the folder listing with a full-screen "加载失败" the way reusing `errorMessage` did.
+    @State private var importResult: String?
 
     var body: some View {
         List {
@@ -43,6 +46,11 @@ struct WebDAVBookImportView: View {
         }
         .navigationTitle(currentFolderName)
         .navigationBarTitleDisplayMode(.inline)
+        .alert("导入", isPresented: Binding(get: { importResult != nil }, set: { if !$0 { importResult = nil } })) {
+            Button("好") { importResult = nil }
+        } message: {
+            Text(importResult ?? "")
+        }
         .task { await reload() }
     }
 
@@ -62,9 +70,9 @@ struct WebDAVBookImportView: View {
             Button {
                 Task { await importFile(item) }
             } label: {
-                Label(item.name, systemImage: "doc.text")
+                Label(item.name, systemImage: LocalImportParser.isSupported(fileName: item.name) ? "doc.text" : "doc")
             }
-            .disabled(isImporting || !item.name.lowercased().hasSuffix(".txt"))
+            .disabled(isImporting || !LocalImportParser.isSupported(fileName: item.name))
         }
     }
 
@@ -96,28 +104,39 @@ struct WebDAVBookImportView: View {
         isLoading = false
     }
 
-    /// Text only, not charset-autodetected the way local file import is -- `WebDAVClient.download`
-    /// goes through the shared `HTTPClient` abstraction, whose response body is already decoded as
-    /// a `String` (UTF-8) before this code ever sees the bytes, so a GBK-encoded remote .txt would
-    /// come through mangled. Local file import doesn't have this limitation (it reads raw `Data`
-    /// and runs `CharsetDetector` itself); fixing this for WebDAV too would mean teaching
-    /// `HTTPClient` to also expose raw response bytes, a bigger change than this increment's scope.
+    /// Downloads the raw bytes (`WebDAVClient.downloadData`) and runs them through the same
+    /// TXT / EPUB / PDF parser as the Files-picker import -- so a GBK .txt now decodes correctly
+    /// (charset auto-detection needs the original bytes, which the old string-based download had
+    /// already mangled), and .epub/.pdf work too. Same dedup-by-title and long-chapter-split
+    /// setting as local import.
     private func importFile(_ item: WebDAVItem) async {
         isImporting = true
         defer { isImporting = false }
         do {
-            let text = try await makeClient().download(path: childPath(item))
-            let title = item.name.lowercased().hasSuffix(".txt") ? String(item.name.dropLast(4)) : item.name
+            let data = try await makeClient().downloadData(path: childPath(item))
+            let fileTitle = (item.name as NSString).deletingPathExtension
             let patterns = ((try? await env.txtSplitRuleStore.enabled()) ?? []).map(\.pattern)
-            let split = TxtChapterSplitter.splitTryingRules(text, rules: patterns, fallbackTitle: title)
-            guard !split.isEmpty else {
-                errorMessage = "这个文件看起来是空的"
+            let parsed = try await LocalImportParser.parse(
+                data: data, fileExtension: (item.name as NSString).pathExtension, fileTitle: fileTitle,
+                splitRules: patterns, charset: nil
+            )
+            guard !parsed.chapters.isEmpty else {
+                importResult = LocalImportError.emptyFile.localizedDescription
                 return
             }
-            let chapters = split.map { LocalChapter(title: $0.title, text: $0.text) }
-            try await env.localBookStore.add(LocalBook(title: title, chapters: chapters))
+            let splitLong = UserDefaults.standard.bool(forKey: LocalImportSettings.splitLongChaptersKey)
+            let chapters = (splitLong ? LongChapterSplitter.split(parsed.chapters) : parsed.chapters)
+                .map { LocalChapter(title: $0.title, text: $0.text) }
+            let existing = ((try? await env.localBookStore.all()) ?? []).first { $0.title == parsed.title }
+            if let existing {
+                try await env.localBookStore.replaceContent(id: existing.id, title: parsed.title, chapters: chapters)
+            } else {
+                try await env.localBookStore.add(LocalBook(title: parsed.title, chapters: chapters))
+            }
+            importResult = "已导入「\(parsed.title)」，共 \(chapters.count) 章"
         } catch {
-            errorMessage = "导入失败: " + FriendlyError.message(for: error)
+            let reason = (error as? LocalizedError)?.errorDescription ?? FriendlyError.message(for: error)
+            importResult = "导入失败: " + reason
         }
     }
 }

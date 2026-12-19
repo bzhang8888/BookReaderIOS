@@ -98,7 +98,7 @@
 - [x] 补上词典规则、自定义搜索引擎、自定义朗读引擎、封面相册、书架分组这 5 类数据 —— `BackupCategory.swift:8-9`
 
 ### 本地书籍导入
-- [x] EPUB / PDF 导入 —— 纯 Swift `Inflate`（DEFLATE 解压）+ `ZipReader` + `EpubImporter`（NCX/EPUB3 nav 目录覆盖到 spine 上分章：单文件多锚点会拆分、无目录项的续页并入上一章、纯图片页丢弃、DRM 加密拒绝），`PdfTextChapterizer`（PDFKit 取文字在 app 侧；包里做断行重排、去页码、按分章规则切分，没有章节标题就按每 10 页分段）。`LocalBookListView` 支持选 .epub/.pdf，解析放在后台任务。WebDAV 导入仍只支持 .txt（`HTTPClient` 只返回字符串、拿不到原始字节，要先改它）
+- [x] EPUB / PDF 导入 —— 纯 Swift `Inflate`（DEFLATE 解压）+ `ZipReader` + `EpubImporter`（NCX/EPUB3 nav 目录覆盖到 spine 上分章：单文件多锚点会拆分、无目录项的续页并入上一章、纯图片页丢弃、DRM 加密拒绝），`PdfTextChapterizer`（PDFKit 取文字在 app 侧；包里做断行重排、去页码、按分章规则切分，没有章节标题就按每 10 页分段）。`LocalBookListView` 支持选 .epub/.pdf，解析放在后台任务。WebDAV 导入也支持 .txt/.epub/.pdf 了（`HTTPResponse.rawBody` + `WebDAVClient.downloadData` 拿原始字节，跟本地导入共用 `LocalImportParser`；顺带修好 WebDAV 上 GBK 编码 TXT 乱码）
 - [x] UTF-16 编码自动检测 —— `CharsetDetector.swift:46-77`
 - [x] 重复导入检测 —— `LocalBookListView.swift:186-206`（按标题去重，命中则原地替换内容并保留 id/书签，而不是产生重复条目）
 - [x] 多文件批量导入 —— `LocalBookListView.swift:94-96`（`allowsMultipleSelection`，逐文件独立 try/catch，失败互不影响）
@@ -111,7 +111,7 @@
 - [x] **[净化规则] 正则超时保护（ReDoS 防护）** —— `TimedRegexReplace`：用 `NSRegularExpression` 的 `.reportProgress` 回调检查时间，单条规则超过 1 秒就中止并跳过（原文保留，后面的规则照常执行），`ReplaceRuleApplier` 的正文和标题净化都走它；高亮规则、自动分组规则、TXT 分章规则（整本书，上限 5 秒）、全文搜索（一章超时就停止整个搜索，而不是每章都等一次）也都加上了
 - [x] **[本地书籍] 本地书库每次翻页都整份重写 JSON** —— `LocalBookStore`：阅读进度改存独立的小文件 `local_books_progress.json`，翻页只写它；`all()` 读取时合并回去（对外接口不变，备份照常带进度），旧版存在书库文件里的进度在写入新进度前继续生效；删除/替换内容时清掉对应进度
 - [x] **[应用锁] 切后台生成多任务预览截图的时间窗口疑似有泄露风险** —— `PrivacyCover.swift`：开了应用锁时，在 `.inactive`（早于截图）就用一个层级最高的独立 UIWindow 盖住全部内容（连 `.sheet` 也盖住），`.active` 时移除；上锁时机仍是 `.background`。**还需要真机确认多任务界面里看到的是遮罩**
-- [x] **[封面相册] 跟 Legado 真正的封面相册功能差距较大**（多组管理+ZIP导入导出+默认图池）—— `CoverGalleryGroupStore`（包里，有单元测试：图集增删改、单一默认图集、按书稳定挑图且哈希与 Legado 一致、重新随机、ZIP 导入（展平目录、跳过非图片）/导出）；`CoverGalleryGroupViews.swift`（封面相册页顶部的"封面图集"分区、图集详情页从相册添加图片）；书架上没有封面或封面加载失败的书改用默认图集里的图。图集数据还没加进备份/恢复
+- [x] **[封面相册] 跟 Legado 真正的封面相册功能差距较大**（多组管理+ZIP导入导出+默认图池）—— `CoverGalleryGroupStore`（包里，有单元测试：图集增删改、单一默认图集、按书稳定挑图且哈希与 Legado 一致、重新随机、ZIP 导入（展平目录、跳过非图片）/导出）；`CoverGalleryGroupViews.swift`（封面相册页顶部的"封面图集"分区、图集详情页从相册添加图片）；书架上没有封面或封面加载失败的书改用默认图集里的图；图集（连同图片，base64 编进 JSON）已加入 WebDAV 和本地文件备份/恢复（`CoverGalleryGroupStore.exportBackup/restore`，按图集 id 更新或新增，处理文件名冲突）
 - [x] **[书源管理] 批量导入缺少预览/勾选界面** —— `SourceImportPreviewView.swift`（对齐 Legado `ImportBookSourceDialog`：新增/更新/已有标记、默认勾选新增和更新、全选/全不选/只选新增和更新、保留原名/分组/启用状态、追加分组），书源库的文件导入、网址导入和 `legado://import/bookSource` 链接都走它；`SourceImportPlan`（包里，有单元测试）。订阅源刷新仍直接更新（Legado 也是）
 - [x] **[换源] 体验锦上添花项**（进度带书源名/结果缓存/停止按钮/评分排序）—— `ChangeSourceView`：底部进度条"已搜索 x/y · 刚完成的书源"、工具栏停止/重新搜索、30 分钟内重开直接显示上次结果（`ExpiringCache`）、候选源长按/左右滑好评差评（`SourceScoreStore`，同 Legado `SourceConfig` 的书籍评分 + 书源累计分），排序：评分 → 书源分 → 章节数 → 相关度（`ChangeSourceRanking`）。都有单元测试
 

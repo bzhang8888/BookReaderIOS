@@ -51,6 +51,19 @@ public struct WebDAVClient {
         return response.body
     }
 
+    /// Same as `download`, but the raw bytes -- for binary files (.epub) and for text whose
+    /// encoding the caller wants to detect itself (a GBK .txt came through `download`'s already
+    /// UTF-8-decoded string mangled). Falls back to the decoded text's UTF-8 bytes for HTTP clients
+    /// that don't provide raw bodies.
+    public func downloadData(path: String) async throws -> Data {
+        let url = try resolvedURL(path)
+        let response = try await httpClient.fetch(HTTPRequest(url: url, method: "GET", headers: authHeaders()))
+        guard (200..<300).contains(response.statusCode) else {
+            throw WebDAVClientError.unexpectedStatus(response.statusCode)
+        }
+        return response.rawBody ?? Data(response.body.utf8)
+    }
+
     /// Lists a directory's immediate children (`Depth: 1`) -- used for browsing a WebDAV folder to
     /// pick a book file to import, distinct from `download`/`upload` which already know the exact
     /// path they want. Filters out the queried directory's own entry: PROPFIND(Depth: 1) returns

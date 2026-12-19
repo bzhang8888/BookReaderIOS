@@ -32,12 +32,17 @@ public struct HTTPResponse {
     /// developer toolbox's HTTP debugger. Defaults to empty so every existing call site (stub
     /// clients in tests, `WebDAVClient` fixtures) keeps compiling unchanged.
     public var headers: [String: String]
+    /// The undecoded response bytes, for callers that need binary content (an .epub from WebDAV)
+    /// or want to run their own charset detection. `nil` from clients that only produce text
+    /// (test stubs); `URLSessionHTTPClient` always fills it.
+    public var rawBody: Data?
 
-    public init(finalURL: String, statusCode: Int, body: String, headers: [String: String] = [:]) {
+    public init(finalURL: String, statusCode: Int, body: String, headers: [String: String] = [:], rawBody: Data? = nil) {
         self.finalURL = finalURL
         self.statusCode = statusCode
         self.body = body
         self.headers = headers
+        self.rawBody = rawBody
     }
 }
 
