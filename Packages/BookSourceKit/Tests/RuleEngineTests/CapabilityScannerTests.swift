@@ -74,7 +74,7 @@ final class CapabilityScannerTests: XCTestCase {
 
     func testBrokenRuleSyntaxIsReportedWithReason() {
         var search = SearchRule()
-        search.name = "@XPath://div[not(@x)]/text()"
+        search.name = "@webjs:document.title"
 
         let report = CapabilityScanner.scan(makeSource(search: search))
         XCTAssertNotNil(report.issues.first { $0.field == "ruleSearch.name" })
