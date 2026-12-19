@@ -56,7 +56,7 @@
 - [x] 无论是否在架都显示"最新章节"
 - [x] 点击来源名跳转编辑该书源
 - [x] 点击书名/作者/分类跳转搜索
-- [ ] 分享/复制书籍链接、目录链接 —— 还没开始，下次从这里接着做
+- [x] 分享/复制书籍链接、目录链接 —— `BookDetailView`"..."菜单顶部新增"分享 / 拷贝书籍网址 / 拷贝目录网址"（对应 Legado `menu_share_it`/`menu_copy_book_url`/`menu_copy_toc_url`），拷贝后底部短暂提示；分享内容是 `BookShareText.make`（"《书名》 作者 + 网址"，不照搬 Legado 的 `bookUrl#Book JSON`，因为本 App 的书籍模型不是 Legado 的 Book JSON，照搬了 Legado 也导不进去）
 - [x] 置顶书籍 —— `ShelfBook.pinnedAt` + `ShelfStore.setPinned`；`[ShelfBook].pinnedFirst()`（`ShelfBook+Pinning.swift`，有单元测试）；`ShelfView`（行"…"菜单 + 左滑"置顶/取消置顶"、书名前图钉图标、任何排序/分组下置顶书都排最前）；`BookDetailView`"..."菜单入口。顺带修复书架上换源（行菜单/左滑/批量）会丢失分组、自动更新开关、自定义书名/作者/简介和置顶状态的问题
 
 ### 目录 TOC

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import BookSourceModel
 import WebBookOrchestrator
 import Persistence
@@ -49,6 +50,11 @@ struct BookDetailView: View {
     @State private var isExporting = false
     @State private var exportURL: URL?
     @State private var isShowingExportSheet = false
+    // Legado's `menu_share_it`/`menu_copy_book_url`/`menu_copy_toc_url`. `copiedToast` drives a
+    // short auto-dismissing banner -- a pasteboard write is otherwise invisible, so without it the
+    // user can't tell the tap did anything.
+    @State private var isShowingShareTextSheet = false
+    @State private var copiedToast: String?
     // Real gap found comparing against Legado: `menu_del`'s real confirm alert defaults to on
     // (`LocalConfig.bookInfoDeleteAlert`) -- this screen's "移出书架" used to fire the instant it was
     // tapped, with progress/group/everything gone on one mis-tap.
@@ -190,6 +196,10 @@ struct BookDetailView: View {
                 BookSourceEditView(source: source)
             }
         }
+        .sheet(isPresented: $isShowingShareTextSheet) {
+            ShareSheet(items: [BookShareText.make(name: name, author: author, bookUrl: bookUrl)])
+        }
+        .overlay(alignment: .bottom) { copiedToastView }
         .navigationDestination(item: $searchKeyword) { keyword in
             GlobalSearchView(initialKeyword: keyword)
         }
@@ -221,6 +231,7 @@ struct BookDetailView: View {
 
     @ViewBuilder
     private var overflowMenuItems: some View {
+        shareMenuSection
         Button {
             isShowingCoverPicker = true
         } label: {
@@ -651,6 +662,56 @@ struct BookDetailView: View {
         shelfCustomName = trimmedName.isEmpty ? nil : trimmedName
         shelfCustomAuthor = trimmedAuthor.isEmpty ? nil : trimmedAuthor
         shelfCustomIntro = trimmedIntro.isEmpty ? nil : trimmedIntro
+    }
+
+    /// Shown whether or not the book is shelved, matching Legado (its share/copy items aren't gated
+    /// on shelf membership). 目录网址 needs `bookInfo` (it's where `tocUrl` comes from), so it's hidden
+    /// until the detail fetch has succeeded rather than copying an empty string.
+    @ViewBuilder
+    private var shareMenuSection: some View {
+        Section {
+            Button {
+                isShowingShareTextSheet = true
+            } label: {
+                Label("分享", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                copyToPasteboard(bookUrl, toast: "已拷贝书籍网址")
+            } label: {
+                Label("拷贝书籍网址", systemImage: "link")
+            }
+            if let tocUrl = bookInfo?.tocUrl, !tocUrl.isEmpty {
+                Button {
+                    copyToPasteboard(tocUrl, toast: "已拷贝目录网址")
+                } label: {
+                    Label("拷贝目录网址", systemImage: "list.bullet")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var copiedToastView: some View {
+        if let copiedToast {
+            Text(copiedToast)
+                .font(.subheadline)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.thinMaterial, in: Capsule())
+                .padding(.bottom, 90)
+                .transition(.opacity)
+        }
+    }
+
+    private func copyToPasteboard(_ text: String, toast: String) {
+        UIPasteboard.general.string = text
+        withAnimation { copiedToast = toast }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            // Only clear our own toast -- a second copy within 1.5s replaced it with a new one that
+            // should get its own full display time.
+            if copiedToast == toast { withAnimation { copiedToast = nil } }
+        }
     }
 
     private func togglePinned() async {
