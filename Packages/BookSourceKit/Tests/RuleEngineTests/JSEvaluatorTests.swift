@@ -72,7 +72,7 @@ final class JSEvaluatorTests: XCTestCase {
         let ctx = context(store: store)
         let item = RuleContent.json(.object(["id": .string("77")]))
         _ = try RuleEngine.extractString("@js:java.put('bid', java.getString('$.id'))", from: item, context: ctx)
-        XCTAssertEqual(try RuleEngine.extractString("/toc/@get:{bid}", from: item, context: ctx), "/toc/77")
+        XCTAssertEqual(try RuleEngine.extractString("/toc/{{@get:{bid}}}", from: item, context: ctx), "/toc/77")
         XCTAssertEqual(try RuleEngine.extractString("@js:java.get('bid')", from: item, context: ctx), "77")
     }
 
