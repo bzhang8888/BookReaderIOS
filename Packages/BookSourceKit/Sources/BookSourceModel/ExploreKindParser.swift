@@ -17,6 +17,17 @@ public struct ExploreKind: Equatable, Sendable {
 /// categories from a single `exploreUrl` field rather than one URL per source.
 public enum ExploreKindParser {
     public static func parse(_ exploreUrl: String) -> [ExploreKind] {
+        // Legado's other shape: a JSON array of {"title": ..., "url": ...} (url-less entries are
+        // section headings and are skipped).
+        let trimmed = exploreUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("["), let data = trimmed.data(using: .utf8),
+           let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            return array.compactMap { entry in
+                guard let url = entry["url"] as? String, !url.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+                let title = (entry["title"] as? String) ?? url
+                return ExploreKind(name: title.isEmpty ? url : title, url: url)
+            }
+        }
         var kinds: [ExploreKind] = []
         for rawLine in exploreUrl.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)

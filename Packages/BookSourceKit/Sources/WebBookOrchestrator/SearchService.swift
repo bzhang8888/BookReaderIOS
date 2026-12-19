@@ -15,27 +15,30 @@ public enum SearchService {
         let (bookListRule, reversed) = ListRulePrefix.strip(rule.bookList ?? "")
         guard !bookListRule.isEmpty else { return [] }
 
+        let template = try SourceFetcher.resolveTemplateURL(searchUrlTemplate, source: source, key: keyword, page: page)
         let built = try SearchURLBuilder.build(
-            searchUrl: searchUrlTemplate, keyword: keyword, page: page, baseHeaders: source.parsedHeaders(),
-            resolveAgainst: source.bookSourceUrl
+            searchUrl: template, keyword: keyword, page: page, baseHeaders: SourceFetcher.headers(for: source),
+            resolveAgainst: source.bookSourceUrl,
+            context: SourceFetcher.context(source: source, response: nil, key: keyword, page: page)
         )
         let response = try await httpClient.fetch(HTTPRequest(
             url: built.url, method: built.method, headers: built.headers,
             body: built.body?.data(using: .utf8)
         ))
         let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
-        let items = try RuleEngine.extractItems(bookListRule, from: content)
+        let context = SourceFetcher.context(source: source, response: response, key: keyword, page: page)
+        let items = try RuleEngine.extractItems(bookListRule, from: content, context: context)
 
         func extract(_ ruleString: String?, from item: RuleContent) throws -> String? {
             guard let ruleString, !ruleString.isEmpty else { return nil }
-            let value = try RuleEngine.extractString(ruleString, from: item)
+            let value = try RuleEngine.extractString(ruleString, from: item, context: context)
             return (value?.isEmpty ?? true) ? nil : value
         }
 
         var results: [SearchResult] = []
         for item in items {
             guard let rawBookUrl = try extract(rule.bookUrl, from: item) else { continue }
-            let bookUrl = URLResolver.resolve(rawBookUrl, against: response.finalURL)
+            let bookUrl = SourceFetcher.absoluteURL(rawBookUrl, against: response.finalURL)
             let coverUrl = try extract(rule.coverUrl, from: item).map {
                 URLResolver.resolve($0, against: response.finalURL)
             }

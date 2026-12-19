@@ -27,6 +27,7 @@ let package = Package(
             name: "RuleEngine",
             dependencies: [
                 "BookSourceModel",
+                "NetworkClient",
                 "SwiftSoup"
             ]
         ),

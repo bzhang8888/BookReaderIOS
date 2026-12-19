@@ -26,12 +26,8 @@ public enum CapabilityScanner {
         func check(_ rule: String?, field: String) {
             guard let rule, !rule.isEmpty else { return }
             let (stripped, _) = ListRulePrefix.strip(rule)
-            do {
-                _ = try RuleStringParser.parse(stripped)
-            } catch let error as RuleEngineError {
+            if let error = RuleEngine.syntaxIssue(stripped) {
                 issues.append(.init(field: field, rule: rule, reason: describe(error)))
-            } catch {
-                issues.append(.init(field: field, rule: rule, reason: "\(error)"))
             }
         }
 
@@ -90,7 +86,9 @@ public enum CapabilityScanner {
             check(t.isVip, field: "ruleToc.isVip")
             check(t.isPay, field: "ruleToc.isPay")
             check(t.nextTocUrl, field: "ruleToc.nextTocUrl")
-            flagIfPresent(t.preUpdateJs, field: "ruleToc.preUpdateJs", reason: "requires JS execution (not yet supported)")
+            if !JSRuntime.isAvailable {
+                flagIfPresent(t.preUpdateJs, field: "ruleToc.preUpdateJs", reason: "requires JS execution (not yet supported)")
+            }
         }
 
         if let c = source.ruleContent {
@@ -101,11 +99,29 @@ public enum CapabilityScanner {
             flagIfPresent(c.webJs, field: "ruleContent.webJs", reason: "requires WebView JS execution (not yet supported)")
         }
 
+        if !JSRuntime.isAvailable {
+            for (value, field) in [(source.searchUrl, "searchUrl"), (source.exploreUrl, "exploreUrl")] {
+                guard let value, RuleSegmenter.containsJS(value) || value.contains("{{") && !simpleTemplate(value) else { continue }
+                issues.append(.init(field: field, rule: value, reason: "requires JS execution (not yet supported)"))
+            }
+        }
+
         return SourceCapabilityReport(sourceName: source.bookSourceName, sourceUrl: source.bookSourceUrl, issues: issues)
     }
 
     public static func scan(_ sources: [BookSource]) -> [SourceCapabilityReport] {
         sources.map(scan)
+    }
+
+    /// `{{key}}`/`{{page}}`/page arithmetic only -- filled without JS (see SearchURLBuilder).
+    private static func simpleTemplate(_ url: String) -> Bool {
+        let pattern = try! NSRegularExpression(pattern: #"\{\{([^}]*)\}\}"#)
+        let ns = url as NSString
+        return pattern.matches(in: url, range: NSRange(location: 0, length: ns.length)).allSatisfy { match in
+            let expression = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            return expression.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+-*/() ".contains($0)) }
+                && (expression == "key" || !expression.contains("key"))
+        }
     }
 
     private static func describe(_ error: RuleEngineError) -> String {

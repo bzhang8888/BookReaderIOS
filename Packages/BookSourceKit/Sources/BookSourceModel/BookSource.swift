@@ -56,6 +56,9 @@ public struct BookSource: Codable, Equatable, Identifiable {
     /// `bookUrlPattern`, used when adding a book by pasting its URL and the URL's domain doesn't
     /// equal any source's `bookSourceUrl` exactly (e.g. books live on a different subdomain).
     public var bookUrlPattern: String?
+    /// Legado's `jsLib`: shared JS (helper functions) evaluated before any of this source's own
+    /// JS runs, so rules can call functions it defines.
+    public var jsLib: String?
 
     public var id: String { bookSourceUrl }
 
@@ -83,7 +86,8 @@ public struct BookSource: Codable, Equatable, Identifiable {
         respondTime: Int? = nil,
         lastUpdateTime: Int64? = nil,
         customOrder: Int = 0,
-        bookUrlPattern: String? = nil
+        bookUrlPattern: String? = nil,
+        jsLib: String? = nil
     ) {
         self.bookSourceUrl = bookSourceUrl
         self.bookSourceName = bookSourceName
@@ -107,6 +111,7 @@ public struct BookSource: Codable, Equatable, Identifiable {
         self.lastUpdateTime = lastUpdateTime
         self.customOrder = customOrder
         self.bookUrlPattern = bookUrlPattern
+        self.jsLib = jsLib
     }
 
     enum CodingKeys: String, CodingKey {
@@ -114,7 +119,7 @@ public struct BookSource: Codable, Equatable, Identifiable {
         case enabled, enabledExplore, searchUrl, exploreUrl, weight
         case loginUrl, loginUi
         case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent
-        case bookSourceComment, respondTime, lastUpdateTime, customOrder, bookUrlPattern
+        case bookSourceComment, respondTime, lastUpdateTime, customOrder, bookUrlPattern, jsLib
     }
 
     public init(from decoder: Decoder) throws {
@@ -141,6 +146,7 @@ public struct BookSource: Codable, Equatable, Identifiable {
         lastUpdateTime = try container.decodeIfPresent(Int64.self, forKey: .lastUpdateTime)
         customOrder = try container.decodeIfPresent(Int.self, forKey: .customOrder) ?? 0
         bookUrlPattern = try container.decodeIfPresent(String.self, forKey: .bookUrlPattern)
+        jsLib = try? container.decodeIfPresent(String.self, forKey: .jsLib)
     }
 
     /// A default desktop-Chrome UA — real book sources routinely 403 requests with no

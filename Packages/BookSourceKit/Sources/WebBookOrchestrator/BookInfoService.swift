@@ -8,28 +8,33 @@ public enum BookInfoService {
     public static func fetchBookInfo(
         source: BookSource,
         bookURL: String,
-        httpClient: HTTPClient
+        httpClient: HTTPClient,
+        book: [String: String] = [:]
     ) async throws -> BookInfo {
         let rule = source.ruleBookInfo ?? BookInfoRule()
-        let response = try await httpClient.fetch(HTTPRequest(url: bookURL, headers: source.parsedHeaders()))
+        let response = try await SourceFetcher.fetch(bookURL, source: source, httpClient: httpClient)
         var content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
+        var bookFields = book
+        bookFields["bookUrl"] = bookFields["bookUrl"] ?? bookURL
+        bookFields["origin"] = source.bookSourceUrl
+        let context = SourceFetcher.context(source: source, response: response, book: bookFields)
 
         // A non-blank `init` rule narrows the extraction root before the rest of the fields run
         // (e.g. isolating a single result card out of a page that also has unrelated content).
         if let initRule = rule.initRule, !initRule.isEmpty {
-            let items = try RuleEngine.extractItems(initRule, from: content)
+            let items = try RuleEngine.extractItems(initRule, from: content, context: context)
             if let first = items.first { content = first }
         }
 
         func extract(_ ruleString: String?) throws -> String? {
             guard let ruleString, !ruleString.isEmpty else { return nil }
-            let value = try RuleEngine.extractString(ruleString, from: content)
+            let value = try RuleEngine.extractString(ruleString, from: content, context: context)
             return (value?.isEmpty ?? true) ? nil : value
         }
 
         let coverUrl = try extract(rule.coverUrl).map { URLResolver.resolve($0, against: response.finalURL) }
         let rawTocUrl = try extract(rule.tocUrl)
-        let tocUrl = rawTocUrl.map { URLResolver.resolve($0, against: response.finalURL) } ?? response.finalURL
+        let tocUrl = rawTocUrl.map { SourceFetcher.absoluteURL($0, against: response.finalURL) } ?? bookURL
 
         return BookInfo(
             name: try extract(rule.name),

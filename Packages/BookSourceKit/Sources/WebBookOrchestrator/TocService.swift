@@ -15,20 +15,29 @@ public enum TocService {
     public static func fetchChapterList(
         source: BookSource,
         tocURL: String,
-        httpClient: HTTPClient
+        httpClient: HTTPClient,
+        book: [String: String] = [:]
     ) async throws -> [BookChapter] {
         let rule = source.ruleToc ?? TocRule()
+        var bookFields = book
+        bookFields["tocUrl"] = tocURL
+        bookFields["origin"] = source.bookSourceUrl
 
-        if let preUpdateJs = rule.preUpdateJs, !preUpdateJs.isEmpty {
-            throw RuleEngineError.notYetImplemented("ruleToc.preUpdateJs (planned alongside Phase 2 JS work)")
+        if let preUpdateJs = rule.preUpdateJs, !preUpdateJs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard JSRuntime.isAvailable else {
+                throw RuleEngineError.notYetImplemented("ruleToc.preUpdateJs needs JavaScriptCore")
+            }
+            // Runs for its side effects (variables, cookies) before the list is fetched.
+            let context = SourceFetcher.context(source: source, response: nil, baseURL: tocURL, book: bookFields)
+            let script = RuleSegmenter.containsJS(preUpdateJs) ? preUpdateJs : "@js:" + preUpdateJs
+            _ = try? RuleEngine.extractString(script, from: .json(.null), context: context)
         }
 
         let (chapterListRule, reversed) = ListRulePrefix.strip(rule.chapterList ?? "")
         guard !chapterListRule.isEmpty else { return [] }
 
-        let firstResponse = try await httpClient.fetch(HTTPRequest(url: tocURL, headers: source.parsedHeaders()))
-        let firstContent = try RuleContent.parse(body: firstResponse.body, baseURL: firstResponse.finalURL)
-        let firstPage = try extractPage(rule: rule, chapterListRule: chapterListRule, content: firstContent, baseURL: firstResponse.finalURL)
+        let firstResponse = try await SourceFetcher.fetch(tocURL, source: source, httpClient: httpClient)
+        let firstPage = try extractPage(rule: rule, chapterListRule: chapterListRule, response: firstResponse, source: source, book: bookFields)
 
         var chapters: [BookChapter] = []
         var seenURLs = Set<String>()
@@ -44,9 +53,8 @@ public enum TocService {
             var nextURL: String? = firstPage.nextURLs[0]
             while let url = nextURL, !visitedPages.contains(url) {
                 visitedPages.insert(url)
-                let response = try await httpClient.fetch(HTTPRequest(url: url, headers: source.parsedHeaders()))
-                let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
-                let page = try extractPage(rule: rule, chapterListRule: chapterListRule, content: content, baseURL: response.finalURL)
+                let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient)
+                let page = try extractPage(rule: rule, chapterListRule: chapterListRule, response: response, source: source, book: bookFields)
                 appendUnique(page.chapters, to: &chapters, seen: &seenURLs)
                 nextURL = page.nextURLs.first
             }
@@ -57,9 +65,8 @@ public enum TocService {
             try await withThrowingTaskGroup(of: (Int, [BookChapter]).self) { group in
                 for (offset, url) in urls.enumerated() {
                     group.addTask {
-                        let response = try await httpClient.fetch(HTTPRequest(url: url, headers: source.parsedHeaders()))
-                        let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
-                        let page = try extractPage(rule: rule, chapterListRule: chapterListRule, content: content, baseURL: response.finalURL)
+                        let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient)
+                        let page = try extractPage(rule: rule, chapterListRule: chapterListRule, response: response, source: source, book: bookFields)
                         return (offset, page.chapters)
                     }
                 }
@@ -84,21 +91,24 @@ public enum TocService {
     }
 
     private static func extractPage(
-        rule: TocRule, chapterListRule: String, content: RuleContent, baseURL: String
+        rule: TocRule, chapterListRule: String, response: HTTPResponse, source: BookSource, book: [String: String]
     ) throws -> Page {
-        let items = try RuleEngine.extractItems(chapterListRule, from: content)
+        let baseURL = response.finalURL
+        let content = try RuleContent.parse(body: response.body, baseURL: baseURL)
+        let context = SourceFetcher.context(source: source, response: response, book: book)
+        let items = try RuleEngine.extractItems(chapterListRule, from: content, context: context)
 
         var chapters: [BookChapter] = []
         for item in items {
-            let title = try RuleEngine.extractString(rule.chapterName ?? "", from: item) ?? ""
-            guard let rawURL = try RuleEngine.extractString(rule.chapterUrl ?? "", from: item), !rawURL.isEmpty else {
-                continue
-            }
-            let url = URLResolver.resolve(rawURL, against: baseURL)
-            let info = try? RuleEngine.extractString(rule.updateTime ?? "", from: item)
-            let isVolume = (try? RuleEngine.extractString(rule.isVolume ?? "", from: item)).isTrueFlag()
-            let isVip = (try? RuleEngine.extractString(rule.isVip ?? "", from: item)).isTrueFlag()
-            let isPay = (try? RuleEngine.extractString(rule.isPay ?? "", from: item)).isTrueFlag()
+            let title = try RuleEngine.extractString(rule.chapterName ?? "", from: item, context: context) ?? ""
+            let isVolume = (try? RuleEngine.extractString(rule.isVolume ?? "", from: item, context: context)).isTrueFlag()
+            let rawURL = try RuleEngine.extractString(rule.chapterUrl ?? "", from: item, context: context) ?? ""
+            // A volume heading usually has no link of its own; Legado keeps it (url = title).
+            guard !rawURL.isEmpty || isVolume else { continue }
+            let url = rawURL.isEmpty ? title : SourceFetcher.absoluteURL(rawURL, against: baseURL)
+            let info = try? RuleEngine.extractString(rule.updateTime ?? "", from: item, context: context)
+            let isVip = (try? RuleEngine.extractString(rule.isVip ?? "", from: item, context: context)).isTrueFlag()
+            let isPay = (try? RuleEngine.extractString(rule.isPay ?? "", from: item, context: context)).isTrueFlag()
             // Legado packs an optional word count into the same `updateTime` info string
             // ("2024-01-01 3256字"); split it out for the TOC's 字数 column, keep the rest as `tag`.
             // A volume header's info is its own tag, never a word count.
@@ -111,8 +121,9 @@ public enum TocService {
 
         var nextURLs: [String] = []
         if let nextRule = rule.nextTocUrl, !nextRule.isEmpty {
-            nextURLs = try RuleEngine.extractStringList(nextRule, from: content)
-                .map { URLResolver.resolve($0, against: baseURL) }
+            nextURLs = try RuleEngine.extractStringList(nextRule, from: content, context: context)
+                .filter { !$0.isEmpty }
+                .map { SourceFetcher.absoluteURL($0, against: baseURL) }
         }
 
         return Page(chapters: chapters, nextURLs: nextURLs)

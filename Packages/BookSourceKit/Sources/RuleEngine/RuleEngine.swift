@@ -1,13 +1,38 @@
 import Foundation
 import SwiftSoup
 
-/// Top-level façade: mode-detect (JSON-content-aware) → combinator-split → per-branch evaluate →
-/// combine → apply trailing regex suffix. `<js>`/`@js:`/`{{ }}` are detected in
-/// `RuleStringParser` and throw `.notYetImplemented` until Phase 2's JS work lands (blocked on
-/// JavaScriptCore, which only exists on Apple platforms — see `JSRuntime`).
+/// Top-level façade. A rule is first split into its rule and JS pieces (`RuleSegmenter`, see
+/// `RulePipeline.swift`); each plain piece goes through mode-detect (JSON-content-aware) →
+/// combinator-split → per-branch evaluate → combine → trailing regex suffix, with `{{ }}`/
+/// `{$.path}` templates and `@put`/`@get` handled first. JS pieces run in JavaScriptCore on Apple
+/// platforms (`JSEvaluator`) and throw `.notYetImplemented` elsewhere.
 public enum RuleEngine {
-    /// Extracts a list of strings from `content` for a single rule field.
-    public static func extractStringList(_ rule: String, from content: RuleContent) throws -> [String] {
+    /// Extracts a list of strings from `content` for a single rule field. `context` carries what
+    /// JS and templates can see (base URL, source, book, HTTP for `java.ajax`, ...).
+    public static func extractStringList(
+        _ rule: String, from content: RuleContent, context: RuleEvaluationContext? = nil
+    ) throws -> [String] {
+        try runStringPipeline(rule, content: content, context: context)
+    }
+
+    /// Convenience for fields that only ever want a single value: the first extracted string.
+    public static func extractString(
+        _ rule: String, from content: RuleContent, context: RuleEvaluationContext? = nil
+    ) throws -> String? {
+        try extractStringList(rule, from: content, context: context).first
+    }
+
+    /// Extracts a list of *items* for a `bookList`/`chapterList`-style rule, preserving each
+    /// item's content type (HTML element or JSON value) so per-item sub-field rules can be
+    /// evaluated against it in turn without re-sniffing.
+    public static func extractItems(
+        _ rule: String, from content: RuleContent, context: RuleEvaluationContext? = nil
+    ) throws -> [RuleContent] {
+        try runItemPipeline(rule, content: content, context: context)
+    }
+
+    /// A plain (JS-free, template-free) rule against `content`.
+    static func plainExtractStringList(_ rule: String, from content: RuleContent) throws -> [String] {
         let parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON)
         let (combinator, parts) = CombinatorSplitter.split(parsed.selector)
 
@@ -20,15 +45,7 @@ public enum RuleEngine {
         return combined.map { RegexSuffixParser.apply(suffix, to: $0) }
     }
 
-    /// Convenience for fields that only ever want a single value: the first extracted string.
-    public static func extractString(_ rule: String, from content: RuleContent) throws -> String? {
-        try extractStringList(rule, from: content).first
-    }
-
-    /// Extracts a list of *items* for a `bookList`/`chapterList`-style rule, preserving each
-    /// item's content type (HTML element or JSON value) so per-item sub-field rules can be
-    /// evaluated against it in turn without re-sniffing.
-    public static func extractItems(_ rule: String, from content: RuleContent) throws -> [RuleContent] {
+    static func plainExtractItems(_ rule: String, from content: RuleContent) throws -> [RuleContent] {
         let parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON)
 
         switch parsed.mode {

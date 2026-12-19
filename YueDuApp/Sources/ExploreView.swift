@@ -269,7 +269,10 @@ struct ExploreView: View {
 
     private func selectSource(_ source: BookSource) async {
         selectedSource = source
-        kinds = ExploreKindParser.parse(source.exploreUrl ?? "")
+        // A JS exploreUrl may make network calls while it runs, so resolve off the main actor.
+        let resolved = await Task.detached(priority: .userInitiated) { SourceFetcher.exploreKinds(for: source) }.value
+        guard selectedSource?.bookSourceUrl == source.bookSourceUrl else { return }
+        kinds = resolved
         results = []
         selectedKind = nil
         if let first = kinds.first {

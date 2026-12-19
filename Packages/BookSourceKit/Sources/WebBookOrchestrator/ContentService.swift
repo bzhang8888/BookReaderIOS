@@ -24,7 +24,8 @@ public enum ContentService {
         source: BookSource,
         chapter: BookChapter,
         httpClient: HTTPClient,
-        nextChapterUrl: String? = nil
+        nextChapterUrl: String? = nil,
+        book: [String: String] = [:]
     ) async throws -> ChapterContent {
         let rule = source.ruleContent ?? ContentRule()
 
@@ -35,13 +36,20 @@ public enum ContentService {
             return ChapterContent(text: chapter.tag ?? chapter.title)
         }
 
-        let firstResponse = try await httpClient.fetch(HTTPRequest(url: chapter.url, headers: source.parsedHeaders()))
-        let firstContent = try RuleContent.parse(body: firstResponse.body, baseURL: firstResponse.finalURL)
+        var chapterFields = chapter.jsFields
+        chapterFields["nextChapterUrl"] = nextChapterUrl ?? ""
+        func context(for response: HTTPResponse) -> RuleEvaluationContext {
+            SourceFetcher.context(source: source, response: response, book: book, chapter: chapterFields)
+        }
 
-        var pageTexts = try extractPageText(contentRule: contentRule, content: firstContent)
+        let firstResponse = try await SourceFetcher.fetch(chapter.url, source: source, httpClient: httpClient)
+        let firstContent = try RuleContent.parse(body: firstResponse.body, baseURL: firstResponse.finalURL)
+        let firstContext = context(for: firstResponse)
+
+        var pageTexts = try extractPageText(contentRule: contentRule, content: firstContent, context: firstContext)
         var visitedPages: Set<String> = [firstResponse.finalURL]
 
-        let firstNextURLs = try nextURLs(rule: rule, content: firstContent, baseURL: firstResponse.finalURL)
+        let firstNextURLs = try nextURLs(rule: rule, content: firstContent, baseURL: firstResponse.finalURL, context: firstContext)
 
         switch firstNextURLs.count {
         case 0:
@@ -51,10 +59,11 @@ public enum ContentService {
             var nextURL: String? = firstNextURLs[0]
             while let url = nextURL, !visitedPages.contains(url), url != nextChapterUrl {
                 visitedPages.insert(url)
-                let response = try await httpClient.fetch(HTTPRequest(url: url, headers: source.parsedHeaders()))
+                let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient)
                 let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
-                pageTexts.append(contentsOf: try extractPageText(contentRule: contentRule, content: content))
-                nextURL = try nextURLs(rule: rule, content: content, baseURL: response.finalURL).first
+                let pageContext = context(for: response)
+                pageTexts.append(contentsOf: try extractPageText(contentRule: contentRule, content: content, context: pageContext))
+                nextURL = try nextURLs(rule: rule, content: content, baseURL: response.finalURL, context: pageContext).first
             }
 
         default:
@@ -63,9 +72,9 @@ public enum ContentService {
             try await withThrowingTaskGroup(of: (Int, [String]).self) { group in
                 for (offset, url) in urls.enumerated() {
                     group.addTask {
-                        let response = try await httpClient.fetch(HTTPRequest(url: url, headers: source.parsedHeaders()))
+                        let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient)
                         let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
-                        return (offset, try extractPageText(contentRule: contentRule, content: content))
+                        return (offset, try extractPageText(contentRule: contentRule, content: content, context: context(for: response)))
                     }
                 }
                 for try await (offset, texts) in group {
@@ -80,9 +89,9 @@ public enum ContentService {
         var fullText = pageTexts.joined(separator: "\n")
 
         if let subRule = rule.subContent, !subRule.isEmpty,
-           let sub = try? RuleEngine.extractString(subRule, from: firstContent), !sub.isEmpty {
+           let sub = try? RuleEngine.extractString(subRule, from: firstContent, context: firstContext), !sub.isEmpty {
             if sub.lowercased().hasPrefix("http") {
-                if let subResponse = try? await httpClient.fetch(HTTPRequest(url: sub, headers: source.parsedHeaders())) {
+                if let subResponse = try? await SourceFetcher.fetch(sub, source: source, httpClient: httpClient) {
                     fullText += "\n" + subResponse.body
                 }
             } else {
@@ -96,7 +105,7 @@ public enum ContentService {
 
         let titleOverride: String? = {
             guard let titleRule = rule.title, !titleRule.isEmpty else { return nil }
-            return try? RuleEngine.extractString(titleRule, from: firstContent)
+            return try? RuleEngine.extractString(titleRule, from: firstContent, context: firstContext)
         }()
 
         return ChapterContent(text: fullText, titleOverride: titleOverride)
@@ -104,8 +113,8 @@ public enum ContentService {
 
     // MARK: - Helpers
 
-    private static func extractPageText(contentRule: String, content: RuleContent) throws -> [String] {
-        try RuleEngine.extractStringList(contentRule, from: content)
+    private static func extractPageText(contentRule: String, content: RuleContent, context: RuleEvaluationContext) throws -> [String] {
+        try RuleEngine.extractStringList(contentRule, from: content, context: context)
             .map { looksLikeHTML($0) ? HTMLTextFormatter.plainText(from: $0) : $0 }
     }
 
@@ -113,10 +122,11 @@ public enum ContentService {
         text.contains("<") && text.contains(">")
     }
 
-    private static func nextURLs(rule: ContentRule, content: RuleContent, baseURL: String) throws -> [String] {
+    private static func nextURLs(rule: ContentRule, content: RuleContent, baseURL: String, context: RuleEvaluationContext) throws -> [String] {
         guard let nextRule = rule.nextContentUrl, !nextRule.isEmpty else { return [] }
-        return try RuleEngine.extractStringList(nextRule, from: content)
-            .map { URLResolver.resolve($0, against: baseURL) }
+        return try RuleEngine.extractStringList(nextRule, from: content, context: context)
+            .filter { !$0.isEmpty }
+            .map { SourceFetcher.absoluteURL($0, against: baseURL) }
     }
 
     /// `replaceRegex`'s real semantics (verified against `BookContent.kt`): it's evaluated through

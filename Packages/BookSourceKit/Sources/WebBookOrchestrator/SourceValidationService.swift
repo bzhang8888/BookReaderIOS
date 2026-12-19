@@ -140,7 +140,7 @@ public enum SourceValidationService {
     private static func checkExplore(source: BookSource, httpClient: HTTPClient) async -> SourceValidationStageResult? {
         let exploreUrl = source.exploreUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !exploreUrl.isEmpty else { return nil }
-        guard let kind = ExploreKindParser.parse(exploreUrl).first(where: {
+        guard let kind = SourceFetcher.exploreKinds(for: source).first(where: {
             !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }) else {
             return SourceValidationStageResult(stage: .explore, success: false, detail: "没有可用的发现分类")
@@ -171,7 +171,10 @@ public enum SourceValidationService {
 
         let bookInfo: BookInfo
         do {
-            bookInfo = try await BookInfoService.fetchBookInfo(source: source, bookURL: firstResult.bookUrl, httpClient: httpClient)
+            bookInfo = try await BookInfoService.fetchBookInfo(
+                source: source, bookURL: firstResult.bookUrl, httpClient: httpClient,
+                book: ["name": firstResult.name, "author": firstResult.author ?? "", "bookUrl": firstResult.bookUrl]
+            )
             results.append(SourceValidationStageResult(stage: .detail, success: true, detail: bookInfo.name ?? "?"))
         } catch {
             results.append(SourceValidationStageResult(stage: .detail, success: false, detail: "\(error)"))
@@ -181,16 +184,22 @@ public enum SourceValidationService {
 
         let chapters: [BookChapter]
         do {
-            chapters = try await TocService.fetchChapterList(source: source, tocURL: bookInfo.tocUrl, httpClient: httpClient)
+            chapters = try await TocService.fetchChapterList(
+                source: source, tocURL: bookInfo.tocUrl, httpClient: httpClient,
+                book: ["name": bookInfo.name ?? firstResult.name, "author": bookInfo.author ?? "", "bookUrl": firstResult.bookUrl]
+            )
             results.append(SourceValidationStageResult(stage: .toc, success: !chapters.isEmpty, detail: "\(chapters.count) 章"))
         } catch {
             results.append(SourceValidationStageResult(stage: .toc, success: false, detail: "\(error)"))
             return
         }
-        guard depth >= .content, let firstChapter = chapters.first else { return }
+        guard depth >= .content, let firstChapter = chapters.first(where: { !$0.isVolume }) ?? chapters.first else { return }
 
         do {
-            let content = try await ContentService.fetchContent(source: source, chapter: firstChapter, httpClient: httpClient)
+            let content = try await ContentService.fetchContent(
+                source: source, chapter: firstChapter, httpClient: httpClient,
+                book: ["name": bookInfo.name ?? firstResult.name, "bookUrl": firstResult.bookUrl, "tocUrl": bookInfo.tocUrl]
+            )
             results.append(SourceValidationStageResult(stage: .content, success: !content.text.isEmpty, detail: "\(content.text.count) 字"))
         } catch {
             results.append(SourceValidationStageResult(stage: .content, success: false, detail: "\(error)"))

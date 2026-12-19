@@ -75,16 +75,10 @@ final class RuleEngineJSONModeTests: XCTestCase {
         XCTAssertEqual(try RuleEngine.extractString("class.author@text", from: .html(elements)), "Jane Doe")
     }
 
-    // MARK: - Known v1 gap: embedded {$.path} URL substitution is rejected, not mis-parsed
+    // MARK: - Embedded {$.path} substitution (a template: literal text with the value filled in)
 
-    func testEmbeddedJSONPathURLSubstitutionThrowsRatherThanSilentlyMisparsing() {
+    func testEmbeddedJSONPathURLSubstitution() throws {
         let root = JSONValue.object(["_id": .string("42")])
-        XCTAssertThrowsError(
-            try RuleEngine.extractString("/book/detail?id={$._id}", from: .json(root))
-        ) { error in
-            guard case .notYetImplemented = error as? RuleEngineError else {
-                return XCTFail("expected .notYetImplemented, got \(error)")
-            }
-        }
+        XCTAssertEqual(try RuleEngine.extractString("/book/detail?id={$._id}", from: .json(root)), "/book/detail?id=42")
     }
 }

@@ -21,12 +21,14 @@ public enum SearchURLBuilder {
     }
 
     public static func build(
-        searchUrl: String, keyword: String, page: Int, baseHeaders: [String: String], resolveAgainst baseURL: String
+        searchUrl: String, keyword: String, page: Int, baseHeaders: [String: String], resolveAgainst baseURL: String,
+        context: RuleEvaluationContext? = nil
     ) throws -> BuiltRequest {
         let bindings = ["key": keyword, "page": String(page)]
+        let jsContext = context
 
         guard let optionsRange = searchUrl.range(of: ",{") else {
-            let url = URLResolver.resolve(try substitute(searchUrl, bindings: bindings), against: baseURL)
+            let url = URLResolver.resolve(try substitute(searchUrl, bindings: bindings, context: jsContext), against: baseURL)
             return BuiltRequest(url: url, method: "GET", body: nil, headers: baseHeaders)
         }
 
@@ -45,13 +47,13 @@ public enum SearchURLBuilder {
         let urlKeyEncoder: (String) -> String = legacyCharset
             ? { LegacyTextEncoding.percentEncode($0, charset: charset) }
             : { $0 }
-        let url = URLResolver.resolve(try substitute(urlPart, bindings: bindings, keyEncoder: urlKeyEncoder), against: baseURL)
+        let url = URLResolver.resolve(try substitute(urlPart, bindings: bindings, keyEncoder: urlKeyEncoder, context: jsContext), against: baseURL)
         // Form values are always escaped (UTF-8 when no charset is given), so a keyword containing
         // `&`/`=`/`+` can't break the form; a JSON/XML body keeps the raw keyword.
         let bodyKeyEncoder: (String) -> String = isFormBody
             ? { LegacyTextEncoding.percentEncode($0, charset: charset) }
             : { $0 }
-        let resolvedOptionsJSON = try substitute(optionsPart, bindings: bindings, keyEncoder: bodyKeyEncoder)
+        let resolvedOptionsJSON = try substitute(optionsPart, bindings: bindings, keyEncoder: bodyKeyEncoder, context: jsContext)
 
         guard let data = resolvedOptionsJSON.data(using: .utf8),
               let options = try? JSONDecoder().decode(RequestOptions.self, from: data) else {
@@ -82,14 +84,15 @@ public enum SearchURLBuilder {
     /// Templates with no `{{ }}` at all never touch JSRuntime, so plain literal search URLs work
     /// identically on every platform, not just where JavaScriptCore is available.
     private static func substitute(
-        _ template: String, bindings: [String: String], keyEncoder: (String) -> String = { $0 }
+        _ template: String, bindings: [String: String], keyEncoder: (String) -> String = { $0 },
+        context: RuleEvaluationContext? = nil
     ) throws -> String {
         var result = ""
         var remainder = Substring(template)
         while let openRange = remainder.range(of: "{{") {
             result += remainder[remainder.startIndex..<openRange.lowerBound]
             let afterOpen = remainder[openRange.upperBound...]
-            guard let closeRange = afterOpen.range(of: "}}") else {
+            guard let closeRange = TemplateScanner.closingBraces(in: afterOpen) else {
                 result += remainder[openRange.lowerBound...]
                 remainder = Substring("")
                 break
@@ -99,6 +102,9 @@ public enum SearchURLBuilder {
                 result += keyEncoder(key)
             } else if let native = SimpleTemplateExpression.evaluate(expression, bindings: bindings) {
                 result += native
+            } else if let context {
+                // Real JS with the whole bridge (java.*, source, ...), key/page bound.
+                result += try RuleEngine.evaluateExpression(expression, context: context)
             } else {
                 result += try JSRuntime.evaluate(expression, bindings: bindings)
             }
