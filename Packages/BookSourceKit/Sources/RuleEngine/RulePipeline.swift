@@ -50,6 +50,9 @@ public enum RuleSegmenter {
 enum PipelineValue {
     case content(RuleContent)
     case strings([String])
+    /// What a list rule's plain piece matched (Legado's `getElements`): handed on to JS as a list
+    /// of element objects, not as text.
+    case items([RuleContent])
     case js(Any?)
 
     func asContent(baseURL: String) throws -> RuleContent {
@@ -58,6 +61,14 @@ enum PipelineValue {
             return content
         case .strings(let strings):
             return try RuleContent.parse(body: strings.joined(separator: "\n"), baseURL: baseURL)
+        case .items(let items):
+            if items.count == 1 { return items[0] }
+            if items.allSatisfy({ if case .html = $0 { return true } else { return false } }) {
+                let merged = Elements()
+                for case .html(let elements) in items { for element in elements.array() { merged.add(element) } }
+                return .html(merged)
+            }
+            return try RuleContent.parse(body: items.map { (try? $0.rawText()) ?? "" }.joined(separator: "\n"), baseURL: baseURL)
         case .js(let value):
             switch value {
             case let string as String:
@@ -80,6 +91,8 @@ enum PipelineValue {
             return [(try? content.rawText()) ?? ""]
         case .strings(let strings):
             return strings
+        case .items(let items):
+            return items.map { (try? $0.rawText()) ?? "" }
         case .js(let value):
             switch value {
             case nil: return []
@@ -106,6 +119,12 @@ enum PipelineValue {
             return "\(value!)"
         }
     }
+}
+
+/// A list rule's matched items on their way into JS, where `JSEvaluator` turns each one into an
+/// element object (HTML) or a plain object (JSON).
+struct JSItemList {
+    let items: [RuleContent]
 }
 
 extension JSONValue {
@@ -170,6 +189,14 @@ extension RuleEngine {
                 let prepared = try prepareRule(last, content: base, context: ctx)
                 return try plainExtractItems(prepared, from: base)
             }
+            if case .rule(let rule) = segment, !rule.hasPrefix("##") {
+                // Legado's getElements: a list rule's plain pieces pass *elements* on to the next
+                // JS piece (`result.toArray()`, `a.attr(...)`), not their text.
+                let base = try current.asContent(baseURL: ctx.baseURL)
+                let prepared = try prepareRule(rule, content: base, context: ctx)
+                current = .items(try plainExtractItems(prepared, from: base))
+                continue
+            }
             current = try step(segment, current: current, original: content, context: ctx)
         }
         return try items(from: current, baseURL: ctx.baseURL)
@@ -222,6 +249,8 @@ extension RuleEngine {
             return try array.map(item)
         case .strings(let strings):
             return try strings.map(item)
+        case .items(let items):
+            return items
         default:
             let content = try value.asContent(baseURL: baseURL)
             if case .json(.array(let elements)) = content {
@@ -262,8 +291,27 @@ extension RuleEngine {
             }
         case .strings(let strings):
             return strings.count == 1 ? strings[0] : strings
+        case .items(let items):
+            return JSItemList(items: items)
         case .js(let value):
             return value
+        }
+    }
+
+    /// `src` as JS sees it: the raw page for page-level rules, the current item (its HTML, or its
+    /// JSON text) while a list item's fields are being read -- Legado binds `src` to the content
+    /// the rule is running against.
+    static func jsSource(_ context: RuleEvaluationContext) -> String {
+        guard let content = context.currentContent else { return context.rawBody ?? "" }
+        switch content {
+        case .html(let elements):
+            if elements.count == 1, elements.first() is Document { return context.rawBody ?? ((try? elements.outerHtml()) ?? "") }
+            return (try? elements.outerHtml()) ?? ""
+        case .json(let json):
+            if context.pageJSON == json { return context.rawBody ?? "" }
+            return PipelineValue.string(from: json.foundationValue)
+        case .regexRow(let row):
+            return row.first ?? ""
         }
     }
 

@@ -196,5 +196,69 @@ final class JSEvaluatorTests: XCTestCase {
         """
         XCTAssertEqual(try RuleEngine.extractString(script, from: .json(.null), context: context()), "数据")
     }
+
+    /// The shuffled-catalog template several sites share: the list rule's `class...@li` hands the
+    /// *elements* to JS (`result.toArray()`, `a.attr(num)`), the joined HTML goes on to `tag.a`,
+    /// and per item `src` is that item's HTML (the real name/url sit in data attributes).
+    func testListRulePassesElementsToJSAndSrcIsTheItem() throws {
+        let page = """
+        <ol class="BCsectionTwo-top">
+          <li class="BCsectionTwo-top-chapter" data-id="0" data-coeb8b84="1"><a href="/book/5/" class="g" data-co4a3ecd="第二章" data-co4cb913="L2Jvb2svNS8yLmh0bWw=">章节 01</a></li>
+          <li class="BCsectionTwo-top-chapter" data-id="1" data-coeb8b84="0"><a href="/book/5/" class="g" data-co4a3ecd="第一章" data-co4cb913="L2Jvb2svNS8xLmh0bWw=">章节 02</a></li>
+        </ol>
+        """
+        let listRule = """
+        class.BCsectionTwo-top-chapter@li
+        <js>
+        list = result.toArray();
+        s = /originalOrder = .*?;/.test(src)?eval(src.match(/originalOrder = (.*?);/)[1]):result;
+        l = [];
+        if(/<li.*?"\\d+" .*?-[^"]+="\\d+">/.test(result)){
+        \tnum = String(result).match(/<li.*?"\\d+" (.*?-[^"]+)="\\d+">/)[1];
+        \tl = list.sort((a,b)=>a.attr(num)-b.attr(num));
+        \t}else{
+        for(i in list){ l[s[i]] = list[i]};
+        }
+        l.join("")
+        </js>
+        tag.a
+        """
+        let nameRule = """
+        <js>
+        try{
+        result = String(result);
+        !/\\.html/.test(result)?result.match(/class="g".*?="L2[a-zA-Z\\d\\+=\\/]+?".*?="(.*?)"/)[1]:java.getString("@@data-real||text");
+        }catch(e){
+        \tresult = result.match(/class="g".*?="(.*?)".*?="L2[A-Za-z\\d\\+=\\/]+?"/)[1]
+        \t}
+        </js>
+        """
+        let urlRule = """
+        @href
+        <js>
+        try{
+        let re = /class="g".*?="(L2[A-Za-z\\d\\+=\\/]+)/;
+        result = /\\.html/.test(result)?result:java.base64Decode(String(src).match(re)[1])
+        }catch(e){}
+        </js>
+        """
+        let content = try html(page)
+        let ctx = context(rawBody: page)
+        let items = try RuleEngine.extractItems(listRule, from: content, context: ctx)
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(try items.map { try RuleEngine.extractString(nameRule, from: $0, context: ctx) }, ["第一章", "第二章"])
+        XCTAssertEqual(try items.map { try RuleEngine.extractString(urlRule, from: $0, context: ctx) }, ["/book/5/1.html", "/book/5/2.html"])
+    }
+
+    func testElementHelpers() throws {
+        let markup = "<div id='c'><p>a</p><script>var x=1;</script><p class='ad'>广告</p><span>s</span></div>"
+        let content = try html(markup)
+        let ctx = context(rawBody: markup)
+        let firsts = try RuleEngine.extractItems("id.c<js>result.map(function (d) { return d.selectFirst('p'); })</js>", from: content, context: ctx)
+        XCTAssertEqual(try RuleEngine.extractString("text", from: firsts[0], context: ctx), "a")
+        let cleaned = try RuleEngine.extractItems("id.c<js>var d = result[0]; d.select('.ad').remove(); [d]</js>", from: content, context: ctx)
+        XCTAssertEqual(try RuleEngine.extractString("text", from: cleaned[0], context: ctx), "a s")
+        XCTAssertEqual(try RuleEngine.extractString("@js:org.jsoup.Jsoup.parse(src).select('script').first().data()", from: content, context: ctx), "var x=1;")
+    }
 }
 #endif

@@ -78,9 +78,10 @@ public struct IndexSelector: Equatable {
 
     /// A bracket suffix `[...]` is only treated as an index selector if its contents look like
     /// an index/range list. Otherwise the brackets are left alone — they're presumably part of a
-    /// raw CSS attribute selector like `[property=og:image]`.
+    /// raw CSS attribute selector like `[property=og:image]`. Range ends may be left out
+    /// (`dd[9:]`, `li[:5]`), as in Legado.
     private static let bracketContentPattern = try! NSRegularExpression(
-        pattern: #"^\s*!?\s*-?\d+(\s*:\s*-?\d+){0,2}(\s*,\s*-?\d+(\s*:\s*-?\d+){0,2})*\s*$"#
+        pattern: #"^\s*!?\s*(?:-?\d+|-?\d*\s*:\s*-?\d*(?:\s*:\s*-?\d+)?)(?:\s*,\s*(?:-?\d+|-?\d*\s*:\s*-?\d*(?:\s*:\s*-?\d+)?))*\s*$"#
     )
 
     /// Strips a trailing index-selection suffix from `step`, if present.

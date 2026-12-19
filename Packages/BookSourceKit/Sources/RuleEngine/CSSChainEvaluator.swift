@@ -84,9 +84,11 @@ public enum CSSChainEvaluator {
                 for match in try el.getElementsByTag(name).array() { result.add(match) }
             }
         } else if let name = suffix(after: "id.", in: trimmedCore) {
+            // Every element with that id, like jsoup's `Evaluator.Id` collector -- pages do repeat
+            // ids, and rules such as `id.downloadTxt.1` index into the repeats.
             result = Elements()
             for el in elements.array() {
-                if let match = try el.getElementById(name) { result.add(match) }
+                for match in try el.getElementsByAttributeValue("id", name).array() { result.add(match) }
             }
         } else if let name = suffix(after: "text.", in: trimmedCore) {
             result = Elements()

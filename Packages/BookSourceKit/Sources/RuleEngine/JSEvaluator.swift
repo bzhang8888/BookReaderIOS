@@ -63,6 +63,25 @@ final class JSEvaluator {
       def(A, 'attr', function (n) { for (var i = 0; i < this.length; i++) { var v = this[i] && this[i].attr ? this[i].attr(n) : ''; if (v) return v; } return ''; });
       def(A, 'eachAttr', function (n) { return this.map(function (e) { return e && e.attr ? e.attr(n) : ''; }); });
       def(A, 'select', function (css) { var out = []; this.forEach(function (e) { if (e && e.select) out = out.concat(e.select(css)); }); return out; });
+      def(A, 'selectFirst', function (css) { var found = this.select(css); return found.length ? found[0] : null; });
+      def(A, 'remove', function (x) {
+        // Elements.remove() drops every element from the document; List.remove(i|x) removes one entry.
+        if (arguments.length === 0) { this.forEach(function (e) { if (e && e.remove) e.remove(); }); return this; }
+        var i = typeof x === 'number' ? x : this.indexOf(x);
+        return i >= 0 ? this.splice(i, 1)[0] : null;
+      });
+      def(A, 'eq', function (i) { return this[i] ? [this[i]] : []; });
+      def(A, 'prev', function () { return this.map(function (e) { return e && e.prev ? e.prev() : null; }).filter(function (e) { return e; }); });
+      def(A, 'next', function () { return this.map(function (e) { return e && e.next ? e.next() : null; }).filter(function (e) { return e; }); });
+      def(A, 'parents', function () { return this.map(function (e) { return e && e.parent ? e.parent() : null; }).filter(function (e) { return e; }); });
+      def(A, 'hasText', function () { return this.some(function (e) { return e && e.hasText && e.hasText(); }); });
+      def(A, 'data', function () { return this.map(function (e) { return e && e.data ? e.data() : ''; }).join(''); });
+      var nativeArrayToString = A.toString;
+      Object.defineProperty(A, 'toString', { configurable: true, writable: true, enumerable: false, value: function () {
+        // Jsoup's Elements print as their outer HTML, one per line.
+        if (this.length && this.every(function (e) { return e && e.__bridge && e.outerHtml; })) return this.map(function (e) { return e.outerHtml(); }).join('\n');
+        return nativeArrayToString.call(this);
+      } });
       def(S, 'equals', function (o) { return String(this) === String(o); });
       def(S, 'equalsIgnoreCase', function (o) { return String(this).toLowerCase() === String(o).toLowerCase(); });
       def(S, 'contains', function (s) { return String(this).indexOf(String(s)) >= 0; });
@@ -92,9 +111,17 @@ final class JSEvaluator {
 
     func evaluate(_ code: String, result: Any?) throws -> Any? {
         let global = jsContext.globalObject!
-        global.setObject(result ?? NSNull(), forKeyedSubscript: "result" as NSString)
+        if let list = result as? JSItemList {
+            let array = JSValue(newArrayIn: jsContext)!
+            for (index, item) in list.items.enumerated() {
+                array.setObject(JSBridge.wrap(item, evaluator: self), atIndexedSubscript: index)
+            }
+            global.setObject(array, forKeyedSubscript: "result" as NSString)
+        } else {
+            global.setObject(result ?? NSNull(), forKeyedSubscript: "result" as NSString)
+        }
         global.setObject(context.baseURL, forKeyedSubscript: "baseUrl" as NSString)
-        global.setObject(context.rawBody ?? "", forKeyedSubscript: "src" as NSString)
+        global.setObject(RuleEngine.jsSource(context), forKeyedSubscript: "src" as NSString)
         global.setObject(context.key ?? "", forKeyedSubscript: "key" as NSString)
         global.setObject(context.page ?? 1, forKeyedSubscript: "page" as NSString)
         global.setObject(context.chapter["title"] ?? "", forKeyedSubscript: "title" as NSString)
@@ -119,7 +146,12 @@ final class JSEvaluator {
         if value.isString { return value.toString() }
         if value.isBoolean { return NSNumber(value: value.toBool()) }
         if value.isNumber { return value.toNumber() }
-        if value.isArray { return value.toArray() }
+        if value.isArray {
+            // Element by element, so element objects come back as their HTML instead of being
+            // flattened into empty dictionaries.
+            let count = Int(value.forProperty("length")?.toInt32() ?? 0)
+            return (0..<count).map { unwrap(value.atIndex($0)) ?? NSNull() }
+        }
         // Wrapped bridge objects (elements, responses) stringify through their toString().
         if value.hasProperty("toString"), value.forProperty("__bridge")?.toBool() == true {
             return value.invokeMethod("toString", withArguments: [])?.toString()

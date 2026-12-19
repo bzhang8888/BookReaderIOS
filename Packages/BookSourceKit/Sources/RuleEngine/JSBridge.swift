@@ -419,7 +419,7 @@ enum JSBridge {
 
     /// A list item for JS: JSON as a plain object, HTML as an element-like object (text/html/
     /// attr/select, stringifying to its HTML).
-    private static func wrap(_ item: RuleContent, evaluator: JSEvaluator) -> Any {
+    static func wrap(_ item: RuleContent, evaluator: JSEvaluator) -> Any {
         switch item {
         case .json(let value):
             return value.foundationValue
@@ -452,6 +452,43 @@ enum JSBridge {
             guard let evaluator = weakEvaluator else { return [Any]() }
             return element.children().array().map { wrapElement($0, evaluator: evaluator) }
         }
+        // More of jsoup's Element, as real sources call it.
+        func wrapOptional(_ found: Element?) -> Any {
+            guard let found, let evaluator = weakEvaluator else { return NSNull() }
+            return wrapElement(found, evaluator: evaluator)
+        }
+        define(object, "selectFirst") { args in
+            wrapOptional((try? element.select(str(args, 0) ?? ""))?.first())
+        }
+        define(object, "child") { args in
+            let children = element.children().array()
+            let index = Int(number(args, 0) ?? 0)
+            return wrapOptional(index >= 0 && index < children.count ? children[index] : nil)
+        }
+        define(object, "parent") { _ in wrapOptional(element.parent()) }
+        define(object, "nextElementSibling") { _ in wrapOptional(try? element.nextElementSibling()) }
+        define(object, "previousElementSibling") { _ in wrapOptional(try? element.previousElementSibling()) }
+        define(object, "next") { _ in wrapOptional(try? element.nextElementSibling()) }
+        define(object, "prev") { _ in wrapOptional(try? element.previousElementSibling()) }
+        define(object, "data") { _ in element.data() }
+        define(object, "val") { _ in (try? element.val()) ?? "" }
+        define(object, "id") { _ in element.id() }
+        define(object, "className") { _ in (try? element.className()) ?? "" }
+        define(object, "hasClass") { args in element.hasClass(str(args, 0) ?? "") }
+        define(object, "hasAttr") { args in element.hasAttr(str(args, 0) ?? "") }
+        define(object, "hasText") { _ in element.hasText() }
+        define(object, "wholeText") { _ in element.textNodes().map { $0.getWholeText() }.joined() }
+        define(object, "textNodes") { _ in element.textNodes().map { $0.text() } }
+        define(object, "remove") { _ in try? element.remove(); return NSNull() }
+        define(object, "getElementsByTag") { args in
+            guard let evaluator = weakEvaluator, let found = try? element.getElementsByTag(str(args, 0) ?? "") else { return [Any]() }
+            return found.array().map { wrapElement($0, evaluator: evaluator) }
+        }
+        define(object, "getElementsByClass") { args in
+            guard let evaluator = weakEvaluator, let found = try? element.getElementsByClass(str(args, 0) ?? "") else { return [Any]() }
+            return found.array().map { wrapElement($0, evaluator: evaluator) }
+        }
+        define(object, "getElementById") { args in wrapOptional(try? element.getElementById(str(args, 0) ?? "")) }
         return object
     }
 
