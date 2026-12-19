@@ -41,6 +41,10 @@ struct RootView: View {
     }
     @State private var pendingImport: PendingImport?
     @State private var importResultMessage: String?
+    /// A `legado://import/bookSource` link's sources go through the same pick-what-to-import
+    /// preview as the source library's own import (see `SourceImportPreviewView`).
+    @State private var pendingSourceImport: PendingSourceImport?
+    @State private var sourceImportResult: String?
 
     var body: some View {
         Group {
@@ -76,6 +80,21 @@ struct RootView: View {
                 Text(pendingImport.kind.isSupported
                     ? pendingImport.url.absoluteString
                     : "本 App 暂不支持导入\(pendingImport.kind.displayName)")
+            }
+        }
+        // The result alert is shown from onDismiss: presenting it while the preview sheet is still
+        // animating away would silently fail.
+        .sheet(item: $pendingSourceImport, onDismiss: {
+            importResultMessage = sourceImportResult
+            sourceImportResult = nil
+        }) { pending in
+            SourceImportPreviewView(plan: pending.plan) { sources in
+                do {
+                    let (inserted, updated) = try await env.bookSourceStore.importSources(sources)
+                    sourceImportResult = "导入完成：新增 \(inserted) 个，更新 \(updated) 个"
+                } catch {
+                    sourceImportResult = "导入失败: \(error)"
+                }
             }
         }
         .alert("导入结果", isPresented: Binding(
@@ -156,6 +175,12 @@ struct RootView: View {
             let response = try await env.httpClient.fetch(HTTPRequest(url: pending.url.absoluteString))
             guard let data = response.body.data(using: .utf8) else {
                 importResultMessage = "下载内容无法解析为文本"
+                return
+            }
+            if pending.kind == .bookSource {
+                let sources = try BookSourceImportDecoder.decode(from: data)
+                let plan = SourceImportPlan(incoming: sources, installed: try await env.bookSourceStore.all())
+                pendingSourceImport = PendingSourceImport(plan: plan)
                 return
             }
             importResultMessage = try await importPayload(kind: pending.kind, data: data)

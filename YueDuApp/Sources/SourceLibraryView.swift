@@ -14,6 +14,11 @@ struct SourceLibraryView: View {
     @State private var isShowingTrash = false
     @State private var isShowingSubscriptions = false
     @State private var importSummary: String?
+    @State private var pendingSourceImport: PendingSourceImport?
+    @State private var sourceImportResult: String?
+    /// A URL import's plan waits here until the URL sheet has finished dismissing -- presenting a
+    /// second sheet while the first is still animating away silently fails.
+    @State private var stagedURLImport: PendingSourceImport?
     @State private var errorMessage: String?
     @State private var editingSource: BookSource?
     @State private var isCreatingSource = false
@@ -151,9 +156,22 @@ struct SourceLibraryView: View {
             .sheet(isPresented: $isCreatingSource, onDismiss: { Task { await reload() } }) {
                 BookSourceEditView(source: nil)
             }
-            .sheet(isPresented: $isShowingURLImport) {
+            .sheet(isPresented: $isShowingURLImport, onDismiss: {
+                pendingSourceImport = stagedURLImport
+                stagedURLImport = nil
+            }) {
                 BookSourceURLImportView { urlString in
                     await handleURLImport(urlString)
+                }
+            }
+            // The result alert is shown from onDismiss: presenting it while the preview sheet is still
+            // animating away would silently fail.
+            .sheet(item: $pendingSourceImport, onDismiss: {
+                importSummary = sourceImportResult
+                sourceImportResult = nil
+            }) { pending in
+                SourceImportPreviewView(plan: pending.plan) { sources in
+                    await commitImport(sources)
                 }
             }
             .sheet(isPresented: $isShowingTrash, onDismiss: { Task { await reload() } }) {
@@ -435,11 +453,23 @@ struct SourceLibraryView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
             let imported = try BookSourceImportDecoder.decode(from: data)
-            let (inserted, updated) = try await env.bookSourceStore.importSources(imported)
-            await reload()
-            importSummary = "新增 \(inserted) 个，更新 \(updated) 个"
+            pendingSourceImport = try await makeImportPlan(imported)
         } catch {
             errorMessage = "\(error)"
+        }
+    }
+
+    private func makeImportPlan(_ imported: [BookSource]) async throws -> PendingSourceImport {
+        PendingSourceImport(plan: SourceImportPlan(incoming: imported, installed: try await env.bookSourceStore.all()))
+    }
+
+    private func commitImport(_ sources: [BookSource]) async {
+        do {
+            let (inserted, updated) = try await env.bookSourceStore.importSources(sources)
+            await reload()
+            sourceImportResult = "新增 \(inserted) 个，更新 \(updated) 个"
+        } catch {
+            sourceImportResult = "导入失败: \(error)"
         }
     }
 
@@ -458,9 +488,7 @@ struct SourceLibraryView: View {
                 return false
             }
             let imported = try BookSourceImportDecoder.decode(from: data)
-            let (inserted, updated) = try await env.bookSourceStore.importSources(imported)
-            await reload()
-            importSummary = "新增 \(inserted) 个，更新 \(updated) 个"
+            stagedURLImport = try await makeImportPlan(imported)
             return true
         } catch {
             errorMessage = "\(error)"
