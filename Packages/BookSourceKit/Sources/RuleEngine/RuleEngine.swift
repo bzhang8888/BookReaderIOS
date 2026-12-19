@@ -12,14 +12,14 @@ public enum RuleEngine {
     public static func extractStringList(
         _ rule: String, from content: RuleContent, context: RuleEvaluationContext? = nil
     ) throws -> [String] {
-        try runStringPipeline(rule, content: content, context: context)
+        try runStringPipeline(rule, content: content, context: context, asList: true)
     }
 
     /// Convenience for fields that only ever want a single value: the first extracted string.
     public static func extractString(
         _ rule: String, from content: RuleContent, context: RuleEvaluationContext? = nil
     ) throws -> String? {
-        try extractStringList(rule, from: content, context: context).first
+        try runStringPipeline(rule, content: content, context: context, asList: false).first
     }
 
     /// Extracts a list of *items* for a `bookList`/`chapterList`-style rule, preserving each
@@ -33,7 +33,13 @@ public enum RuleEngine {
 
     /// A plain (JS-free, template-free) rule against `content`.
     static func plainExtractStringList(_ rule: String, from content: RuleContent) throws -> [String] {
-        let parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON)
+        var parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON)
+        if parsed.mode == .regexTemplate, !content.isRegexRow {
+            parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON, allowRegexTemplate: false)
+        }
+        if parsed.mode == .json, !content.isJSON, let json = content.embeddedJSON() {
+            return try plainExtractStringList(rule, from: .json(json))
+        }
         let (combinator, parts) = CombinatorSplitter.split(parsed.selector)
 
         let branches: [[String]] = try parts.map { part in
@@ -46,7 +52,10 @@ public enum RuleEngine {
     }
 
     static func plainExtractItems(_ rule: String, from content: RuleContent) throws -> [RuleContent] {
-        let parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON)
+        let parsed = try RuleStringParser.parse(rule, contentIsJSON: content.isJSON, allowRegexTemplate: false)
+        if parsed.mode == .json, !content.isJSON, let json = content.embeddedJSON() {
+            return try plainExtractItems(rule, from: .json(json))
+        }
 
         switch parsed.mode {
         case .defaultChain, .cssSingle, .xpath:

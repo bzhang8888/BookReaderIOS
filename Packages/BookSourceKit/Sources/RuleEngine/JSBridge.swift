@@ -84,6 +84,12 @@ enum JSBridge {
             let items = (try? RuleEngine.extractItems(rule, from: currentContent(ctx), context: ctx)) ?? []
             return items.first.map { wrap($0, evaluator: evaluator) } ?? NSNull()
         }
+        define(java, "__parseHtml") { args in
+            guard let evaluator = weakEvaluator, let document = try? SwiftSoup.parse(str(args, 0) ?? "", evaluator.context.baseURL) else {
+                return NSNull()
+            }
+            return wrapElement(document, evaluator: evaluator)
+        }
         define(java, "setContent") { args in
             guard let ctx = ctx() else { return NSNull() }
             if let base = str(args, 1) { ctx.baseURL = base }
@@ -238,7 +244,25 @@ enum JSBridge {
         for (name, algorithm) in [("aes", "AES"), ("des", "DES"), ("tripleDES", "DESede")] {
             define(java, "\(name)DecodeToString") { args in decryptString(args, defaultAlgorithm: algorithm) }
             define(java, "\(name)Base64DecodeToString") { args in decryptString(args, defaultAlgorithm: algorithm) }
-            define(java, "\(name)DecodeArgsBase64Str") { args in decryptString(args, defaultAlgorithm: algorithm) }
+            // The *Args* / *Str variants take (data, key, mode, padding, iv).
+            for suffix in ["DecodeArgsBase64Str", "DecodeStr", "DecodeArgsHexStr"] {
+                define(java, "\(name)\(suffix)") { args in
+                    let (transformation, key, iv) = separateCipherArgs(args, algorithm: algorithm)
+                    let input = textToCipherBytes(str(args, 0) ?? "")
+                    return decodeText(JSCrypto.crypt(input, transformation: transformation, key: key, iv: iv, encrypt: false) ?? Data(), charset: nil)
+                }
+            }
+            for suffix in ["EncodeBase64Str", "EncodeArgsBase64Str"] {
+                define(java, "\(name)\(suffix)") { args in
+                    let (transformation, key, iv) = separateCipherArgs(args, algorithm: algorithm)
+                    return JSCrypto.crypt(Data((str(args, 0) ?? "").utf8), transformation: transformation, key: key, iv: iv, encrypt: true)?
+                        .base64EncodedString() ?? ""
+                }
+            }
+            define(java, "\(name)EncodeHexStr") { args in
+                let (transformation, key, iv) = separateCipherArgs(args, algorithm: algorithm)
+                return hex(JSCrypto.crypt(Data((str(args, 0) ?? "").utf8), transformation: transformation, key: key, iv: iv, encrypt: true))
+            }
             define(java, "\(name)EncodeToBase64String") { args in
                 let (transformation, key, iv) = cipherArgs(args, defaultAlgorithm: algorithm)
                 return JSCrypto.crypt(Data((str(args, 0) ?? "").utf8), transformation: transformation, key: key, iv: iv, encrypt: true)?
@@ -444,7 +468,11 @@ enum JSBridge {
         define(object, "statusCode") { _ in response?.statusCode ?? 0 }
         define(object, "message") { _ in response == nil ? "请求失败" : "OK" }
         define(object, "url") { _ in response?.url ?? "" }
-        define(object, "headers") { _ in response?.headers ?? [:] }
+        define(object, "headers") { args in
+            // headers("Location") -> that header's values as a list (OkHttp), no args -> all.
+            guard let name = str(args, 0)?.lowercased() else { return response?.headers ?? [:] }
+            return response?.headers.filter { $0.key.lowercased() == name }.map(\.value) ?? []
+        }
         define(object, "header") { args in
             let name = (str(args, 0) ?? "").lowercased()
             return response?.headers.first { $0.key.lowercased() == name }?.value ?? ""
@@ -481,6 +509,13 @@ enum JSBridge {
     private static func cipherArgs(_ args: [JSValue], defaultAlgorithm: String) -> (String, Data, Data?) {
         let transformation = str(args, 2) ?? "\(defaultAlgorithm)/ECB/PKCS5Padding"
         return (transformation, bytes(args, 1), args.count > 3 ? bytes(args, 3) : nil)
+    }
+
+    /// `(data, key, mode, padding, iv)` -> a Java transformation string.
+    private static func separateCipherArgs(_ args: [JSValue], algorithm: String) -> (String, Data, Data?) {
+        let mode = str(args, 2) ?? "ECB"
+        let padding = str(args, 3) ?? "PKCS5Padding"
+        return ("\(algorithm)/\(mode)/\(padding)", bytes(args, 1), args.count > 4 ? bytes(args, 4) : nil)
     }
 
     private static func decryptString(_ args: [JSValue], defaultAlgorithm: String) -> String {

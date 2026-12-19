@@ -39,7 +39,9 @@ public enum RuleStringParser {
     ///   (see `JSONContentSniffer`). Per Legado's real behavior this is page-level and sticky: an
     ///   otherwise-unprefixed rule falls back to JSON mode instead of the Default jsoup chain
     ///   when true, even if the rule text looks like a CSS selector.
-    public static func parse(_ rule: String, contentIsJSON: Bool = false) throws -> ParsedRule {
+    /// - Parameter allowRegexTemplate: `false` re-reads a `$N`-looking rule as an ordinary rule
+    ///   (used when the content isn't an AllInOne row, so the `$N` can't have meant a group).
+    public static func parse(_ rule: String, contentIsJSON: Bool = false, allowRegexTemplate: Bool = true) throws -> ParsedRule {
         let trimmed = rule.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if trimmed.range(of: "@webjs:", options: [.caseInsensitive]) != nil {
@@ -57,20 +59,20 @@ public enum RuleStringParser {
             )
         }
 
-        // A bare "$1"/"$2" reference takes priority over any other mode detection -- it means
-        // this rule is meant to read an AllInOne sibling's regex capture groups, regardless of
-        // what its text otherwise looks like. Checked before "##" stripping since real sources
-        // don't combine this with a regex suffix in practice, and before the ":" AllInOne check
-        // since this is a *consumer* of AllInOne output, not a producer.
-        if regexRowReferencePattern.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)) != nil {
-            return ParsedRule(mode: .regexTemplate, selector: trimmed, regexSuffix: nil)
-        }
-
         if trimmed.hasPrefix(":") {
             return ParsedRule(mode: .allInOneRegex, selector: String(trimmed.dropFirst()), regexSuffix: nil)
         }
 
         let (withoutSuffix, suffix) = RegexSuffixParser.extract(from: trimmed)
+
+        // A bare "$1"/"$2" reference means this rule reads an AllInOne sibling's capture groups.
+        // Looked for only in the selector part: a "$1" in the "##pattern##$1" suffix is just a
+        // regex replacement (checking the whole string used to misread ~180 real sources).
+        if allowRegexTemplate,
+           regexRowReferencePattern.firstMatch(in: withoutSuffix, range: NSRange(location: 0, length: (withoutSuffix as NSString).length)) != nil {
+            return ParsedRule(mode: .regexTemplate, selector: withoutSuffix, regexSuffix: suffix)
+        }
+
         let (mode, selector) = detectMode(withoutSuffix, contentIsJSON: contentIsJSON)
         return ParsedRule(mode: mode, selector: selector, regexSuffix: suffix)
     }

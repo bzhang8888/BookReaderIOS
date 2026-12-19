@@ -156,5 +156,45 @@ final class JSEvaluatorTests: XCTestCase {
         let ctx = RuleEvaluationContext(baseURL: "https://lib.test", source: source)
         XCTAssertEqual(try RuleEngine.extractString("@js:twice('ab')", from: .json(.null), context: ctx), "abab")
     }
+
+    func testTemplatesInsideJSCodeAreFilledFirst() throws {
+        let item = RuleContent.json(.object(["id": .number(42)]))
+        XCTAssertEqual(try RuleEngine.extractString("@js:var p = {'id':{{$.id}}}; p.id + 1", from: item, context: context()), "43")
+        XCTAssertEqual(try RuleEngine.extractString("@js:'{{key}}:' + page", from: item, context: context()), "斗罗:2")
+    }
+
+    func testRhinoCompatibilityShims() throws {
+        let content = try html("<ul><li>a</li><li>b</li></ul>")
+        let ctx = context()
+        XCTAssertEqual(try RuleEngine.extractStringList("tag.li@text<js>result.toArray().size()</js>", from: content, context: ctx), ["2"])
+        XCTAssertEqual(try RuleEngine.extractString("@js:'a1b22'.replaceAll('\\\\d+', '#')", from: content, context: ctx), "a#b#")
+        XCTAssertEqual(try RuleEngine.extractString("@js:'abc'.equals('abc') && 'abc'.contains('b')", from: content, context: ctx), "true")
+        XCTAssertEqual(
+            try RuleEngine.extractString("@js:org.jsoup.Jsoup.parse('<div><a href=\"/x\">链</a></div>').select('a').text()", from: content, context: ctx),
+            "链"
+        )
+        XCTAssertEqual(try RuleEngine.extractString("@js:Packages.java.net.URLEncoder.encode('a b', 'UTF-8')", from: content, context: ctx), "a+b")
+        XCTAssertEqual(try RuleEngine.extractString("@js:java.net.URLDecoder.decode('a+b%E6%96%97')", from: content, context: ctx), "a b斗")
+    }
+
+    func testSingleValueJoinsMultipleResultsForJS() throws {
+        let content = try html("<p>x</p><p>y</p>")
+        XCTAssertEqual(try RuleEngine.extractString("tag.p@text<js>result.replace('\\n', '|')</js>", from: content, context: context()), "x|y")
+    }
+
+    func testResponseHeaderList() throws {
+        let ctx = context()
+        ctx.fetchSync = { RuleHTTPResponse(url: $0.url, statusCode: 302, body: "", headers: ["Location": "https://b.test/"]) }
+        XCTAssertEqual(try RuleEngine.extractString("@js:java.get('https://site.test', {}).headers('Location')[0]", from: .json(.null), context: ctx), "https://b.test/")
+    }
+
+    func testArgsCipherVariants() throws {
+        let script = """
+        @js:
+        var enc = java.tripleDESEncodeBase64Str('数据', '123456789012345678901234', 'ECB', 'PKCS5Padding', '');
+        java.tripleDESDecodeStr(enc, '123456789012345678901234', 'ECB', 'PKCS5Padding', '')
+        """
+        XCTAssertEqual(try RuleEngine.extractString(script, from: .json(.null), context: context()), "数据")
+    }
 }
 #endif

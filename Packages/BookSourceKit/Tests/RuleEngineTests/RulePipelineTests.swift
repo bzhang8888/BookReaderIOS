@@ -92,4 +92,17 @@ final class RulePipelineTests: XCTestCase {
         guard !JSRuntime.isAvailable else { return }
         XCTAssertThrowsError(try RuleEngine.extractString("@js:1+1", from: .json(.null)))
     }
+
+    func testDollarGroupInRegexSuffixIsNotAnAllInOneTemplate() throws {
+        let content = try RuleContent.parse(body: "<p class='n'>12章</p>", baseURL: "https://a.test/")
+        XCTAssertEqual(try RuleEngine.extractString(#"class.n@text##(\d+)章##第$1章"#, from: content), "第12章")
+        XCTAssertEqual(try RuleEngine.extractString("$2", from: .regexRow(["all", "a", "b"])), "b")
+    }
+
+    func testJSONRuleReadsJSONTheSniffMissed() throws {
+        let content = try RuleContent.parse(body: #"callback({"data":{"name":"书"}})"#, baseURL: "https://a.test/")
+        XCTAssertEqual(try RuleEngine.extractString("$.data.name", from: content), "书")
+        let items = try RuleEngine.extractItems("$.data", from: content)
+        XCTAssertEqual(items.count, 1)
+    }
 }

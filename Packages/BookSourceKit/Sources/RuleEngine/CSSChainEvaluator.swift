@@ -69,6 +69,10 @@ public enum CSSChainEvaluator {
             for el in elements.array() {
                 for child in el.children().array() { result.add(child) }
             }
+        } else if let name = suffix(after: "class.", in: trimmedCore), name.contains(" ") {
+            // `class.dir clear` (jsoup matches the whole class attribute): every listed class.
+            let selector = name.split(separator: " ").map { "." + $0 }.joined()
+            result = try selectRawCSS(selector, from: elements)
         } else if let name = suffix(after: "class.", in: trimmedCore) {
             result = Elements()
             for el in elements.array() {

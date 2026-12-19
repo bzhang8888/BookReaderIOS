@@ -126,7 +126,11 @@ extension JSONValue {
 extension RuleEngine {
     // MARK: - Pipeline (JS segments)
 
-    static func runStringPipeline(_ rule: String, content: RuleContent, context: RuleEvaluationContext?) throws -> [String] {
+    /// - Parameter asList: Legado's getStringList vs getString: for a single value, several
+    ///   results reach the next JS piece joined with "\n" (as one string), not as an array.
+    static func runStringPipeline(
+        _ rule: String, content: RuleContent, context: RuleEvaluationContext?, asList: Bool = true
+    ) throws -> [String] {
         let segments = RuleSegmenter.split(rule)
         if segments.isEmpty { return [] }
         if segments.count == 1, case .rule(let single) = segments[0] {
@@ -139,6 +143,9 @@ extension RuleEngine {
 
         var current = PipelineValue.content(content)
         for segment in segments {
+            if !asList, case .strings(let strings) = current, strings.count > 1 {
+                current = .strings([strings.joined(separator: "\n")])
+            }
             current = try step(segment, current: current, original: content, context: ctx)
         }
         return current.asStrings()
@@ -182,7 +189,10 @@ extension RuleEngine {
             let base = try current.asContent(baseURL: context.baseURL)
             return .strings(try evaluateRuleSegment(rule, content: base, context: context))
         case .js(let code):
-            return .js(try evaluateJS(code, input: current, context: context))
+            // Legado fills `{{ }}` (and `@get`) in JS source before running it, e.g.
+            // `params={'id':{{$.id}}}` -- the value is pasted into the code as text.
+            let source = code.contains("{{") ? try fillTemplate(code, content: original, context: context) : code
+            return .js(try evaluateJS(source, input: current, context: context))
         }
     }
 

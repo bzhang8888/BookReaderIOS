@@ -23,6 +23,22 @@ public enum RuleContent {
         return false
     }
 
+    /// JSON hiding in non-JSON content: a JSON body the page-level sniff missed (BOM, a
+    /// `callback(...)` wrapper, stray text around it) ends up as HTML whose text is the JSON.
+    /// Legado's JSONPath reader parses whatever text it's given, so `$.x` rules still work there.
+    func embeddedJSON() -> JSONValue? {
+        let text: String
+        switch self {
+        case .html(let elements): text = (try? elements.text()) ?? ""
+        case .regexRow(let row): text = row.first ?? ""
+        case .json: return nil
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        guard let start = trimmed.firstIndex(where: { $0 == "{" || $0 == "[" }),
+              let end = trimmed.lastIndex(where: { $0 == "}" || $0 == "]" }), start < end else { return nil }
+        return try? JSONValue.parse(String(trimmed[start...end]))
+    }
+
     public static func html(rootElement: Element) -> RuleContent {
         let elements = Elements()
         elements.add(rootElement)
