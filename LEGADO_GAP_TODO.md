@@ -113,7 +113,7 @@
 - [x] **[应用锁] 切后台生成多任务预览截图的时间窗口疑似有泄露风险** —— `PrivacyCover.swift`：开了应用锁时，在 `.inactive`（早于截图）就用一个层级最高的独立 UIWindow 盖住全部内容（连 `.sheet` 也盖住），`.active` 时移除；上锁时机仍是 `.background`。**还需要真机确认多任务界面里看到的是遮罩**
 - [ ] **[封面相册] 跟 Legado 真正的封面相册功能差距较大**（多组管理+ZIP导入导出+默认图池）—— `CoverGalleryManagementView.swift`
 - [x] **[书源管理] 批量导入缺少预览/勾选界面** —— `SourceImportPreviewView.swift`（对齐 Legado `ImportBookSourceDialog`：新增/更新/已有标记、默认勾选新增和更新、全选/全不选/只选新增和更新、保留原名/分组/启用状态、追加分组），书源库的文件导入、网址导入和 `legado://import/bookSource` 链接都走它；`SourceImportPlan`（包里，有单元测试）。订阅源刷新仍直接更新（Legado 也是）
-- [ ] **[换源] 体验锦上添花项**（进度带书源名/结果缓存/停止按钮/评分排序）—— 低优先级
+- [x] **[换源] 体验锦上添花项**（进度带书源名/结果缓存/停止按钮/评分排序）—— `ChangeSourceView`：底部进度条"已搜索 x/y · 刚完成的书源"、工具栏停止/重新搜索、30 分钟内重开直接显示上次结果（`ExpiringCache`）、候选源长按/左右滑好评差评（`SourceScoreStore`，同 Legado `SourceConfig` 的书籍评分 + 书源累计分），排序：评分 → 书源分 → 章节数 → 相关度（`ChangeSourceRanking`）。都有单元测试
 
 ---
 

@@ -1,6 +1,7 @@
 import Foundation
 import NetworkClient
 import Persistence
+import WebBookOrchestrator
 
 /// Shared app-wide dependencies (persistence stores, network client), created once and injected
 /// into the view hierarchy via `.environmentObject`.
@@ -38,6 +39,10 @@ final class AppEnvironment: ObservableObject {
     let httpTTSEngineStore: HttpTTSEngineStore
     let httpTTSCache: HttpTTSCache
     let coverGalleryStore: CoverGalleryStore
+    /// 换源 thumbs-up/down (see `SourceScoreStore`).
+    let sourceScoreStore: SourceScoreStore
+    /// Recent 换源 search results per book, so reopening the sheet is instant (30 minutes).
+    let changeSourceCache = ExpiringCache<[GroupedSearchResult]>(lifetime: 30 * 60)
     let sourceVariableStore: SourceVariableStore
     let httpClient: any HTTPClient
     #if canImport(Network)
@@ -72,6 +77,7 @@ final class AppEnvironment: ObservableObject {
         httpTTSEngineStore = HttpTTSEngineStore(fileURL: appSupport.appendingPathComponent("http_tts_engines.json"))
         httpTTSCache = HttpTTSCache(directory: appSupport.appendingPathComponent("http_tts_cache", isDirectory: true))
         coverGalleryStore = CoverGalleryStore(fileURL: appSupport.appendingPathComponent("cover_gallery.json"))
+        sourceScoreStore = SourceScoreStore(fileURL: appSupport.appendingPathComponent("source_scores.json"))
         sourceVariableStore = SourceVariableStore(fileURL: appSupport.appendingPathComponent("source_variables.json"))
         httpClient = URLSessionHTTPClient()
         #if canImport(Network)

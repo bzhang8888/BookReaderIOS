@@ -38,6 +38,17 @@ struct ChangeSourceView: View {
     // that doesn't happen in practice here).
     @State private var chapterCounts: [String: Int] = [:]
     @State private var isLoadingChapterCounts = false
+    // Legado's change-source extras: a stop button, progress that names the source that just
+    // finished, results reused from a recent search, and per-source thumbs up/down that drive the
+    // candidate order.
+    @State private var searchTask: Task<Void, Never>?
+    @State private var searchProgress: (done: Int, total: Int)?
+    @State private var lastFinishedSourceName: String?
+    @State private var cachedAt: Date?
+    @State private var bookScores: [String: Int] = [:]
+    @State private var sourceScores: [String: Int] = [:]
+
+    private var cacheKey: String { "\(bookName)|\(bookAuthor ?? "")|\(currentBookSourceUrl)" }
 
     private var exactGroups: [GroupedSearchResult] {
         groups.filter(isExactMatch)
@@ -77,22 +88,21 @@ struct ChangeSourceView: View {
         }
         .navigationTitle("换源")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                if isSearching {
+                    Button("停止") { searchTask?.cancel() }
+                } else {
+                    Button("重新搜索") { startSearch(useCache: false) }
+                        .disabled(isSwitching)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) { statusBar }
         .sheet(item: $pickerGroup) { group in
             NavigationStack {
                 List(rankedEntries(for: group)) { entry in
-                    Button {
-                        pickerGroup = nil
-                        switchTo(entry)
-                    } label: {
-                        BookResultCard(
-                            name: entry.name, author: entry.author, coverUrl: entry.coverUrl,
-                            wordCount: entry.wordCount, lastChapter: entry.lastChapter, intro: entry.intro,
-                            trailingLabel: entry.bookSourceName,
-                            compatibilityIssueCount: compatibilityIssueCount(for: entry),
-                            chapterCount: chapterCounts[entry.bookUrl]
-                        )
-                    }
-                    .disabled(isSwitching)
+                    candidateRow(entry)
                 }
                 .overlay {
                     if isLoadingChapterCounts {
@@ -118,23 +128,104 @@ struct ChangeSourceView: View {
             }
             .task(id: group.id) { await loadChapterCounts(for: group) }
         }
-        .task { await search() }
+        .onAppear { if searchTask == nil { startSearch(useCache: true) } }
+        .onDisappear { searchTask?.cancel() }
     }
 
-    /// Highest chapter count first once fetched; entries not fetched yet (still loading, or the
-    /// fetch failed) keep their original relevance-ranked order and sort after anything with a
-    /// known count -- never show as if they had zero chapters.
-    private func rankedEntries(for group: GroupedSearchResult) -> [SearchResult] {
-        group.entries.enumerated().sorted { lhs, rhs in
-            let lhsCount = chapterCounts[lhs.element.bookUrl]
-            let rhsCount = chapterCounts[rhs.element.bookUrl]
-            switch (lhsCount, rhsCount) {
-            case let (l?, r?): return l != r ? l > r : lhs.offset < rhs.offset
-            case (.some, nil): return true
-            case (nil, .some): return false
-            case (nil, nil): return lhs.offset < rhs.offset
+    @ViewBuilder
+    private var statusBar: some View {
+        if isSearching, let searchProgress {
+            VStack(spacing: 4) {
+                ProgressView(value: Double(searchProgress.done), total: Double(max(searchProgress.total, 1)))
+                Text("已搜索 \(searchProgress.done)/\(searchProgress.total) 个书源" + (lastFinishedSourceName.map { " · \($0)" } ?? ""))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-        }.map(\.element)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
+        } else if let cachedAt, !isSwitching {
+            HStack {
+                Text("显示的是 \(cachedAt.formatted(.relative(presentation: .named))) 的搜索结果")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("重新搜索") { startSearch(useCache: false) }
+                    .font(.caption)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+    }
+
+    private func candidateRow(_ entry: SearchResult) -> some View {
+        let score = bookScores[entry.bookSourceUrl] ?? 0
+        let marker = score > 0 ? " 👍" : (score < 0 ? " 👎" : "")
+        return Button {
+            pickerGroup = nil
+            switchTo(entry)
+        } label: {
+            BookResultCard(
+                name: entry.name, author: entry.author, coverUrl: entry.coverUrl,
+                wordCount: entry.wordCount, lastChapter: entry.lastChapter, intro: entry.intro,
+                trailingLabel: entry.bookSourceName + marker,
+                compatibilityIssueCount: compatibilityIssueCount(for: entry),
+                chapterCount: chapterCounts[entry.bookUrl]
+            )
+        }
+        .disabled(isSwitching)
+        .contextMenu {
+            Button { Task { await setScore(1, for: entry) } } label: { Label("好评（排到前面）", systemImage: "hand.thumbsup") }
+            Button { Task { await setScore(-1, for: entry) } } label: { Label("差评（排到后面）", systemImage: "hand.thumbsdown") }
+            if score != 0 {
+                Button { Task { await setScore(0, for: entry) } } label: { Label("清除评分", systemImage: "xmark.circle") }
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button { Task { await setScore(score > 0 ? 0 : 1, for: entry) } } label: {
+                Label(score > 0 ? "取消好评" : "好评", systemImage: "hand.thumbsup")
+            }
+            .tint(.green)
+        }
+        .swipeActions(edge: .trailing) {
+            Button { Task { await setScore(score < 0 ? 0 : -1, for: entry) } } label: {
+                Label(score < 0 ? "取消差评" : "差评", systemImage: "hand.thumbsdown")
+            }
+            .tint(.orange)
+        }
+    }
+
+    private func setScore(_ score: Int, for entry: SearchResult) async {
+        try? await env.sourceScoreStore.setBookScore(origin: entry.bookSourceUrl, name: bookName, author: bookAuthor, score: score)
+        await loadScores()
+    }
+
+    private func loadScores() async {
+        let snapshot = await env.sourceScoreStore.snapshot(origins: sources.map(\.bookSourceUrl), name: bookName, author: bookAuthor)
+        bookScores = snapshot.book
+        sourceScores = snapshot.source
+    }
+
+    private func startSearch(useCache: Bool) {
+        searchTask?.cancel()
+        searchTask = Task { await search(useCache: useCache) }
+    }
+
+    /// The user's own votes first, then each source's accumulated score, then the most chapters
+    /// (once fetched), then relevance order -- see `ChangeSourceRanking`.
+    private func rankedEntries(for group: GroupedSearchResult) -> [SearchResult] {
+        let byKey = Dictionary(group.entries.map { ($0.bookUrl, $0) }, uniquingKeysWith: { first, _ in first })
+        let order = ChangeSourceRanking.order(group.entries.map { entry in
+            ChangeSourceRanking.Candidate(
+                key: entry.bookUrl,
+                bookScore: bookScores[entry.bookSourceUrl] ?? 0,
+                sourceScore: sourceScores[entry.bookSourceUrl] ?? 0,
+                chapterCount: chapterCounts[entry.bookUrl]
+            )
+        })
+        return order.compactMap { byKey[$0] }
     }
 
     /// Fetches every candidate's TOC concurrently (bounded to this one group's entries, typically a
@@ -203,9 +294,18 @@ struct ChangeSourceView: View {
         return CapabilityScanner.scan(source).issues.count
     }
 
-    private func search() async {
+    private func search(useCache: Bool) async {
         let all = (try? await env.bookSourceStore.enabled()) ?? []
         sources = all
+        await loadScores()
+        if useCache, let cached = env.changeSourceCache.value(for: cacheKey) {
+            groups = cached.value
+            cachedAt = cached.storedAt
+            hasSearchedOnce = true
+            return
+        }
+        cachedAt = nil
+        groups = []
         // Real bug found comparing against Legado: candidates used to be filtered only by URL, so a
         // same-titled result on an audio (`bookSourceType == 1`) or manga (`== 2`) source could be
         // offered as a "换源" target for a book still open in the text reader -- switching would feed
@@ -220,12 +320,23 @@ struct ChangeSourceView: View {
         }
 
         isSearching = true
+        searchProgress = (done: 0, total: candidates.count)
         let stream = MultiSourceSearchService.search(sources: candidates, keyword: bookName, httpClient: env.httpClient)
+        // Cancelling `searchTask` ("停止", or leaving the screen) ends this loop early; the stream's
+        // `onTermination` cancels the in-flight requests. Partial results stay on screen but
+        // aren't cached, so the next open searches again.
         for await outcome in stream {
             groups = SearchResultGrouper.merge(outcome.results, into: groups)
+            searchProgress = (done: (searchProgress?.done ?? 0) + 1, total: candidates.count)
+            lastFinishedSourceName = outcome.source.bookSourceName
         }
         groups = groups.rankedByRelevance(query: bookName)
+        if !Task.isCancelled {
+            env.changeSourceCache.store(groups, for: cacheKey)
+        }
         isSearching = false
+        searchProgress = nil
+        lastFinishedSourceName = nil
         hasSearchedOnce = true
     }
 
