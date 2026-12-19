@@ -52,6 +52,10 @@ public struct BookSource: Codable, Equatable, Identifiable {
     /// newly-added one until the user actually reorders) means "wherever the list's other sort mode
     /// would naturally put it," not literally "always first."
     public var customOrder: Int
+    /// Regex a book's detail-page URL must fully match for this source to claim it -- Legado's
+    /// `bookUrlPattern`, used when adding a book by pasting its URL and the URL's domain doesn't
+    /// equal any source's `bookSourceUrl` exactly (e.g. books live on a different subdomain).
+    public var bookUrlPattern: String?
 
     public var id: String { bookSourceUrl }
 
@@ -78,7 +82,8 @@ public struct BookSource: Codable, Equatable, Identifiable {
         bookSourceComment: String? = nil,
         respondTime: Int? = nil,
         lastUpdateTime: Int64? = nil,
-        customOrder: Int = 0
+        customOrder: Int = 0,
+        bookUrlPattern: String? = nil
     ) {
         self.bookSourceUrl = bookSourceUrl
         self.bookSourceName = bookSourceName
@@ -101,6 +106,7 @@ public struct BookSource: Codable, Equatable, Identifiable {
         self.respondTime = respondTime
         self.lastUpdateTime = lastUpdateTime
         self.customOrder = customOrder
+        self.bookUrlPattern = bookUrlPattern
     }
 
     enum CodingKeys: String, CodingKey {
@@ -108,7 +114,7 @@ public struct BookSource: Codable, Equatable, Identifiable {
         case enabled, enabledExplore, searchUrl, exploreUrl, weight
         case loginUrl, loginUi
         case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent
-        case bookSourceComment, respondTime, lastUpdateTime, customOrder
+        case bookSourceComment, respondTime, lastUpdateTime, customOrder, bookUrlPattern
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,6 +140,7 @@ public struct BookSource: Codable, Equatable, Identifiable {
         respondTime = try container.decodeIfPresent(Int.self, forKey: .respondTime)
         lastUpdateTime = try container.decodeIfPresent(Int64.self, forKey: .lastUpdateTime)
         customOrder = try container.decodeIfPresent(Int.self, forKey: .customOrder) ?? 0
+        bookUrlPattern = try container.decodeIfPresent(String.self, forKey: .bookUrlPattern)
     }
 
     /// A default desktop-Chrome UA — real book sources routinely 403 requests with no

@@ -53,6 +53,7 @@ struct ShelfView: View {
     @State private var updateCheckSummary: String?
     // Per-book progress for "检查更新", matching Legado's per-row loading spinner while a shelf
     // refresh runs: every target goes in up front, each leaves as its own TOC fetch finishes.
+    @State private var isShowingAddByUrl = false
     @State private var updatingBookUrls: Set<String> = []
     @State private var updateCheckProgress: (done: Int, total: Int)?
 
@@ -176,6 +177,9 @@ struct ShelfView: View {
             .sheet(isPresented: $isShowingBatchExportSheet) {
                 ShareSheet(items: batchExportItems)
             }
+            .sheet(isPresented: $isShowingAddByUrl) {
+                AddBookByUrlView { await reload() }
+            }
             .confirmationDialog(
                 "确定要删除选中的 \(selectedBookUrls.count) 本书吗？", isPresented: $isShowingBatchDeleteConfirm,
                 titleVisibility: .visible
@@ -274,6 +278,13 @@ struct ShelfView: View {
                 ShelfListImportExportView()
             } label: {
                 Label("书单导入/导出", systemImage: "square.and.arrow.up.on.square")
+            }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                isShowingAddByUrl = true
+            } label: {
+                Label("添加网址", systemImage: "link.badge.plus")
             }
         }
         ToolbarItem(placement: .primaryAction) {
