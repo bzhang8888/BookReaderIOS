@@ -20,6 +20,7 @@ struct LocalBookListView: View {
     @State private var exportTarget: LocalBook?
     @State private var pendingImport: PendingLocalImport?
     @State private var previewSplitRules: [TxtSplitRule] = []
+    @AppStorage(LocalImportSettings.splitLongChaptersKey) private var splitLongChapters = false
     @AppStorage(ReaderSettingsKey.localImportCharset) private var localImportCharset: LocalImportCharset = .auto
 
     var body: some View {
@@ -223,7 +224,8 @@ struct LocalBookListView: View {
     /// bookmarks still pointing at the abandoned original.
     private func importSingleFile(_ url: URL) async throws {
         let pending = try await loadImport(url)
-        try await saveImported(title: pending.title, chapters: pending.chapters)
+        let chapters = splitLongChapters ? LongChapterSplitter.split(pending.chapters) : pending.chapters
+        try await saveImported(title: pending.title, chapters: chapters)
     }
 
     /// Reads and parses a picked file without saving anything -- the preview screen shows this,

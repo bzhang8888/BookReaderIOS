@@ -4,6 +4,11 @@ import WebBookOrchestrator
 
 /// A parsed-but-not-yet-saved local import. `rawText` is kept for TXT only, so the preview can
 /// re-split it with a different rule without re-reading the file.
+/// Remembered import options shared by the preview and batch imports.
+enum LocalImportSettings {
+    static let splitLongChaptersKey = "localImport.splitLongChapters"
+}
+
 struct PendingLocalImport: Identifiable {
     let id = UUID()
     var title: String
@@ -24,7 +29,15 @@ struct LocalImportPreviewView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
+    /// What the current split rule produced, before the optional long-chapter split.
+    @State private var baseChapters: [TxtChapterSplitter.Chapter]
+    /// What will actually be imported: `baseChapters`, long-chapter-split when that's on. Stored,
+    /// not computed -- several places read it per render, and splitting a whole novel each time
+    /// would make the form sluggish.
     @State private var chapters: [TxtChapterSplitter.Chapter]
+    /// Counting characters walks every chapter, so it's recomputed only when `chapters` changes.
+    @State private var summary: ChapterSplitSummary
+    @AppStorage(LocalImportSettings.splitLongChaptersKey) private var splitLongChapters = false
     @State private var ruleSelection = Self.autoRuleID
     @State private var isResplitting = false
     @State private var isSaving = false
@@ -41,11 +54,21 @@ struct LocalImportPreviewView: View {
         self.existingTitles = existingTitles
         self.onConfirm = onConfirm
         _title = State(initialValue: pending.title)
-        _chapters = State(initialValue: pending.chapters)
+        _baseChapters = State(initialValue: pending.chapters)
+        let split = UserDefaults.standard.bool(forKey: LocalImportSettings.splitLongChaptersKey)
+        let initial = split ? LongChapterSplitter.split(pending.chapters) : pending.chapters
+        _chapters = State(initialValue: initial)
+        _summary = State(initialValue: ChapterSplitSummary(chapters: initial))
+    }
+
+    /// The only place `chapters` changes after init, so `summary` can't go stale.
+    private func applyLongChapterSplit() {
+        let result = splitLongChapters ? LongChapterSplitter.split(baseChapters) : baseChapters
+        chapters = result
+        summary = ChapterSplitSummary(chapters: result)
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var summary: ChapterSplitSummary { ChapterSplitSummary(chapters: chapters) }
 
     var body: some View {
         NavigationStack {
@@ -116,6 +139,8 @@ struct LocalImportPreviewView: View {
 
     private var summarySection: some View {
         Section {
+            Toggle("拆分超长章节", isOn: $splitLongChapters)
+                .onChange(of: splitLongChapters) { _, _ in applyLongChapterSplit() }
             LabeledContent("章节数", value: "\(summary.chapterCount)")
             LabeledContent("总字数", value: summary.totalCharacters.formatted())
             if let longest = summary.longestChapterTitle, summary.chapterCount > 1 {
@@ -126,6 +151,8 @@ struct LocalImportPreviewView: View {
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
+        } footer: {
+            Text("拆分超长章节：超过 \(LongChapterSplitter.defaultMaxLength.formatted()) 字的章节会在换行处切成每段约 \(LongChapterSplitter.defaultPieceLength.formatted()) 字，标题加上 (1)、(2)…。这个选择会被记住，批量导入也会用它。")
         }
     }
 
@@ -159,7 +186,8 @@ struct LocalImportPreviewView: View {
             }.value
             // A newer selection may have started while this one ran; only the latest wins.
             if selection == ruleSelection {
-                chapters = result
+                baseChapters = result
+                applyLongChapterSplit()
                 isResplitting = false
             }
         }
