@@ -169,7 +169,16 @@ struct ReaderView: View {
     /// backward-cascade jumps that got progressively harder to fully close off) in a way this
     /// direct, deterministic port of Legado's own mechanism doesn't have room for: there's no
     /// separate detection step to race against, the crossing *is* the state update.
-    @State private var dragOffset: CGFloat = 0
+    @State private var scrollOffsetState = ScrollOffsetState()
+    /// Reads/writes go through `scrollOffsetState` (see `ScrollOffsetState` for why it isn't plain
+    /// `@State`). Only `ScrollPageStack` reads it during rendering; every other use is in gesture
+    /// callbacks and helpers, which don't make `ReaderView.body` depend on it.
+    private var dragOffset: CGFloat {
+        get { scrollOffsetState.offset }
+        nonmutating set { scrollOffsetState.offset = newValue }
+    }
+    /// Drives the inertial fling after a released drag (see `startFling`).
+    @State private var flingDriver = DisplayLinkDriver()
     /// `dragOffset`'s value at the moment the current drag gesture began, so each subsequent
     /// `.onChanged` call (whose own `value.translation` is always relative to *that* gesture's own
     /// start, resetting to zero every time a new touch begins) can be added on top of wherever
@@ -933,6 +942,7 @@ struct ReaderView: View {
             stopAutoScroll()
             stopAutoPage()
             volumeButtonController.stop()
+            flingDriver.stop()
             pendingPageStepTask?.cancel()
             pendingPageStepTask = nil
             saveReadingProgress()
@@ -986,6 +996,7 @@ struct ReaderView: View {
             let targetPage = pageLayout.pageIndex(forParagraphIndex: newValue)
             guard pageLayout.pages.indices.contains(targetPage), targetPage != currentPageIndexInChapter else { return }
             currentPageIndexInChapter = targetPage
+            flingDriver.stop()
             dragOffset = 0
             saveReadingProgress()
         }
@@ -1019,6 +1030,7 @@ struct ReaderView: View {
             if isSeamlessChapterTransition {
                 isSeamlessChapterTransition = false
             } else {
+                flingDriver.stop()
                 pendingPageStepTask?.cancel()
                 pendingPageStepTask = nil
                 dragOffset = 0
@@ -1649,22 +1661,19 @@ struct ReaderView: View {
                 width: max(geo.size.width - pageMarginLeading - pageMarginTrailing, 0),
                 height: max(geo.size.height - pageMarginTop - pageMarginBottom, 0)
             )
-            ZStack(alignment: .topLeading) {
-                // Up to 3 stacked slots (previous page / current page / next page, each exactly one
-                // screen tall) positioned purely by `dragOffset` -- mirrors Legado_Max's own
-                // `ContentTextView.drawPage` compositing up to 3 `TextPage`s at once (simplified to
-                // exactly 3, not the extra "plus-one" buffer Legado uses purely to avoid a blank
-                // flash on very fast flings). The 3 offsets are always exactly `contentSize.height`
-                // apart, so the slots never overlap regardless of `dragOffset`'s value -- no need for
-                // per-slot opacity/background the way `PagedChapterReaderView`'s slide/cover
-                // animations need (those genuinely stack one page over another mid-transition).
-                pageSlot(relativeIndex: -1, size: contentSize)
-                    .offset(y: dragOffset - contentSize.height)
-                pageSlot(relativeIndex: 0, size: contentSize)
-                    .offset(y: dragOffset)
-                pageSlot(relativeIndex: 1, size: contentSize)
-                    .offset(y: dragOffset + contentSize.height)
-            }
+            // Up to 3 stacked slots (previous page / current page / next page, each exactly one
+            // screen tall) positioned purely by `dragOffset` -- mirrors Legado_Max's own
+            // `ContentTextView.drawPage` compositing up to 3 `TextPage`s at once. The slots are
+            // built here (only when this body re-runs, i.e. when the current page changes) and the
+            // per-frame offset is applied inside `ScrollPageStack`, which is the only view that
+            // reads it -- so dragging and flinging never rebuild page text.
+            ScrollPageStack(
+                state: scrollOffsetState,
+                pageHeight: contentSize.height,
+                previous: pageSlot(relativeIndex: -1, size: contentSize),
+                current: pageSlot(relativeIndex: 0, size: contentSize),
+                next: pageSlot(relativeIndex: 1, size: contentSize)
+            )
             .frame(width: contentSize.width, height: contentSize.height, alignment: .topLeading)
             .clipped()
             .contentShape(Rectangle())
@@ -1688,6 +1697,7 @@ struct ReaderView: View {
                         // or animated page-turn from a moment ago, matching how grabbing a real
                         // decelerating scroll view stops it dead rather than fighting your finger.
                         if value.translation == .zero {
+                            flingDriver.stop()
                             pendingPageStepTask?.cancel()
                             pendingPageStepTask = nil
                             dragGestureBaseOffset = dragOffset
@@ -1699,20 +1709,10 @@ struct ReaderView: View {
                             handleTap(at: value.location)
                             return
                         }
-                        // Fling: `predictedEndTranslation` is SwiftUI's own estimate of where this
-                        // gesture would have naturally decelerated to (the same estimate UIKit's own
-                        // scroll views use) -- mirrors Legado_Max's `ScrollPageDelegate.onAnimStart`
-                        // handing the release velocity to a `Scroller` for inertial scrolling, just
-                        // built on SwiftUI's equivalent instead of reimplementing velocity tracking
-                        // and a deceleration curve from scratch. Clamped to at most one further page
-                        // beyond wherever the raw drag already ended (see `settleDrag`'s doc comment
-                        // for why) rather than flinging an unbounded distance.
-                        let pageHeight = scrollPageSize.height
-                        guard pageHeight > 0 else { return }
-                        let rawOffset = dragGestureBaseOffset + value.translation.height
-                        let predictedOffset = dragGestureBaseOffset + value.predictedEndTranslation.height
-                        let target = min(max(predictedOffset, rawOffset - pageHeight), rawOffset + pageHeight)
-                        settleDrag(to: target)
+                        // Fling with the release velocity -- Legado_Max's `ScrollPageDelegate.
+                        // onAnimStart` hands it to a `Scroller`; this runs the same exponential
+                        // deceleration UIScrollView uses, frame by frame (see `startFling`).
+                        startFling(velocity: value.velocity.height)
                     }
             )
             .task(id: scrollPaginationKey(size: contentSize)) {
@@ -1812,18 +1812,23 @@ struct ReaderView: View {
     /// the state update, not something inferred afterward. Clamps instead of scrolling past content
     /// that doesn't exist yet (start/end of the whole book, or a neighboring chapter's preview
     /// genuinely hasn't loaded).
-    private func commitPageOffset(_ newOffset: CGFloat) {
+    /// Returns `true` when the offset had to be clamped at the start/end of what's loaded (book
+    /// boundary, or the neighboring chapter not ready yet) -- a fling stops there.
+    @discardableResult
+    private func commitPageOffset(_ newOffset: CGFloat) -> Bool {
         var offset = newOffset
+        var clamped = false
         let pageHeight = scrollPageSize.height
         guard pageHeight > 0 else {
             dragOffset = 0
-            return
+            return true
         }
         // `>=`/`<=`, not strict -- `animatedPageStep` targets an offset of *exactly* one page height
         // (a full, deliberate page turn), which a strict `>`/`<` here would never actually cross.
         while offset >= pageHeight {
             guard stepToPreviousPage() else {
                 offset = pageHeight
+                clamped = true
                 break
             }
             offset -= pageHeight
@@ -1831,6 +1836,7 @@ struct ReaderView: View {
         while offset <= -pageHeight {
             guard stepToNextPage() else {
                 offset = -pageHeight
+                clamped = true
                 break
             }
             offset += pageHeight
@@ -1851,6 +1857,7 @@ struct ReaderView: View {
         // original oversized `newOffset`, so it becomes a no-op instead of repeating the crossing.
         dragGestureBaseOffset -= (newOffset - offset)
         dragOffset = offset
+        return clamped
     }
 
     /// Advances exactly one page forward, crossing into `nextChapterPreview` (a pure pointer-shuffle
@@ -1893,6 +1900,7 @@ struct ReaderView: View {
     /// `beginTransition` uses) rather than queuing them up.
     private func animatedPageStep(direction: Int) {
         guard pendingPageStepTask == nil else { return }
+        flingDriver.stop()
         let pageHeight = scrollPageSize.height
         guard pageHeight > 0 else { return }
         // A *fixed* target (one page height, not `dragOffset` plus one page height) -- matches
@@ -1910,27 +1918,24 @@ struct ReaderView: View {
         animateAndCommit(to: targetOffset, duration: 0.25, animation: .easeInOut(duration: 0.25))
     }
 
-    /// Finishes a released drag that still had momentum -- see `scrollModeBody`'s `.onEnded` for
-    /// where `target` comes from (SwiftUI's own `predictedEndTranslation`, clamped to at most one
-    /// further page beyond wherever the raw drag ended). Duration scales with distance -- a harder
-    /// flick travels further *and* takes a bit longer to visually settle, within a bounded range --
-    /// a reasonable stand-in for Legado_Max's real `Scroller`-based deceleration physics without
-    /// reimplementing velocity/friction curves from scratch.
-    ///
-    /// The one-page clamp (in `.onEnded`, not here) matters for a structural reason, not just
-    /// restraint: `pageSlot`'s 3 slots only ever resolve content *relative to whatever's currently
-    /// committed* (`resolvedPage(relativeIndex: -1/0/1)`). Animating `dragOffset` further than one
-    /// page out ahead of that commit would slide those slots past content that doesn't exist in the
-    /// rendered tree at all (nothing resolves page ±2), showing blank space mid-flick before the
-    /// eventual `commitPageOffset` call catches back up -- clamping keeps every frame of the
-    /// animation showing real, already-resolved content throughout.
-    private func settleDrag(to target: CGFloat) {
-        let distance = abs(target - dragOffset)
-        let duration = min(0.5, max(0.2, Double(distance) / 2000))
-        animateAndCommit(to: target, duration: duration, animation: .easeOut(duration: duration))
+    /// Inertial scrolling after a released drag: each display frame advances `dragOffset` by the
+    /// exact exponential-deceleration displacement (`ScrollDeceleration`, UIScrollView's normal
+    /// rate) and commits it, so page/chapter boundaries are crossed one at a time exactly like a
+    /// live drag -- unlike the old version, a hard flick can now travel several pages, because the
+    /// three slots are re-resolved every time a boundary is committed. Stops when the velocity
+    /// dies out, at the end of loaded content, or the moment a finger touches down again.
+    private func startFling(velocity: CGFloat) {
+        guard abs(velocity) > ScrollDeceleration.stopVelocity * 4, scrollPageSize.height > 0 else { return }
+        var currentVelocity = Double(velocity)
+        flingDriver.start { dt in
+            let step = ScrollDeceleration.advance(velocity: currentVelocity, dt: dt)
+            currentVelocity = step.velocity
+            let clamped = commitPageOffset(dragOffset + CGFloat(step.displacement))
+            return !clamped && abs(currentVelocity) > ScrollDeceleration.stopVelocity
+        }
     }
 
-    /// Shared driver behind `animatedPageStep`/`settleDrag`: slide `dragOffset` to `target` under
+    /// Driver behind `animatedPageStep`: slide `dragOffset` to `target` under
     /// `animation` immediately, but defer the actual page/chapter-crossing commit (`commitPageOffset`)
     /// until that slide would have visually finished -- exactly `PagedChapterReaderView.
     /// beginTransition`'s own `pendingTransitionTask` pattern for its 3 non-`.scroll` styles, and

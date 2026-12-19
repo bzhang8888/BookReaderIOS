@@ -30,6 +30,9 @@ targets:
         UILaunchScreen:
           UIImageName: LaunchImage
           UIImageRespectsSafeAreaInsets: false
+        # Without this, iPhone ProMotion screens cap CADisplayLink (the reader's fling driver) and
+        # SwiftUI animations at 60 Hz; with it they can run at up to 120 Hz.
+        CADisableMinimumFrameDurationOnPhone: true
         CFBundleDisplayName: 拾光
         # xcodegen defaults these two keys to a hardcoded "1.0"/"1" when they're absent from this
         # properties block -- it does NOT automatically wire them to the MARKETING_VERSION/

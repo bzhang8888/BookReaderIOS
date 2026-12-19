@@ -4,16 +4,6 @@ import BookSourceModel
 import WebBookOrchestrator
 import Persistence
 
-/// Same idea as `ReaderView`'s `ParagraphTopOffsetKey`, kept as a separate type (not shared) since
-/// the two readers' coordinate spaces are named differently and there's no other reason to couple
-/// them.
-private struct LocalParagraphTopOffsetKey: PreferenceKey {
-    static var defaultValue: [Int: CGFloat] = [:]
-    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
-    }
-}
-
 /// Reader for a locally-imported .txt book. Deliberately simpler than `ReaderView`: no network
 /// fetch (all chapter text is already in `book.chapters`), no read-aloud/TTS in this first
 /// increment. Shares its typography/theme `@AppStorage` keys with `ReaderView` so font size and
@@ -91,6 +81,8 @@ struct LocalReaderView: View {
     @State private var pendingResumeCharacterOffset: Int?
     @State private var pendingScrollToParagraph: Int?
     @State private var currentTopParagraphIndex = 0
+    /// Top visible row id reported by `scrollPosition(id:)` (paragraph index, -1 = chapter heading).
+    @State private var scrolledParagraphID: Int?
 
     @AppStorage(ReaderSettingsKey.pageMarginTop) private var pageMarginTop: Double = 16
     @AppStorage(ReaderSettingsKey.pageMarginBottom) private var pageMarginBottom: Double = 16
@@ -305,8 +297,15 @@ struct LocalReaderView: View {
                     onPageChanged: { current, total in pagedPageProgress = (current, total) }
                 )
             } else {
+        // `LazyVStack` + `scrollPosition(id:)` (Apple's "Creating performant scrollable stacks"
+        // guidance) instead of a plain `VStack` with a `GeometryReader` preference on every
+        // paragraph: the old version laid out the whole chapter up front and, on every scroll
+        // frame, collected every paragraph's position into a dictionary just to find the top one --
+        // per-frame work proportional to chapter length, and a state write that re-ran this whole
+        // view's body. Now only visible paragraphs are built, and the system reports the top
+        // paragraph id only when it actually changes.
         ScrollView {
-            VStack(alignment: .leading, spacing: paragraphSpacing) {
+            LazyVStack(alignment: .leading, spacing: paragraphSpacing) {
                 chapterHeading(chapter.title)
                     .id(-1)
 
@@ -322,24 +321,16 @@ struct LocalReaderView: View {
                             localParagraphContextMenuItems(index: index, text: paragraph)
                         }
                         .id(index)
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear.preference(
-                                    key: LocalParagraphTopOffsetKey.self,
-                                    value: [index: geo.frame(in: .named("localReaderScroll")).minY]
-                                )
-                            }
-                        )
                 }
             }
+            .scrollTargetLayout()
             .padding(EdgeInsets(top: pageMarginTop, leading: pageMarginLeading, bottom: pageMarginBottom, trailing: pageMarginTrailing))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .coordinateSpace(name: "localReaderScroll")
-        .onPreferenceChange(LocalParagraphTopOffsetKey.self) { offsets in
-            if let closest = offsets.min(by: { abs($0.value) < abs($1.value) }) {
-                currentTopParagraphIndex = closest.key
-            }
+        .scrollPosition(id: $scrolledParagraphID, anchor: .top)
+        .onChange(of: scrolledParagraphID) { _, newValue in
+            // -1 is the chapter heading; treat it as the first paragraph.
+            if let newValue { currentTopParagraphIndex = max(newValue, 0) }
         }
             }
         }
