@@ -173,7 +173,7 @@ final class XPathEvaluatorTests: XCTestCase {
 
     func testUnsupportedPredicateFunctionThrows() {
         XCTAssertThrowsError(
-            try XPathEvaluator.extractStrings("//a[contains(@href,\"x\")]/text()", root: Elements())
+            try XPathEvaluator.extractStrings("//a[translate(@href,\"x\",\"y\")]/text()", root: Elements())
         ) { error in
             guard case .notYetImplemented = error as? RuleEngineError else {
                 return XCTFail("expected .notYetImplemented, got \(error)")
