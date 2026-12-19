@@ -30,6 +30,85 @@ func log(_ message: String) {
 }
 
 let args = CommandLine.arguments
+
+// MARK: trace mode
+// SourceSurvey --trace <urls.txt> <file1.json> [file2.json ...]
+// Runs each source whose bookSourceUrl is listed in urls.txt (one per line) and prints every HTTP
+// request with the start of its response, then each stage's result -- for working out why a
+// source's detail, toc or content comes back empty. Sources run concurrently (SURVEY_CONCURRENCY)
+// but each one's log is printed in one piece once it finishes.
+
+final class TraceLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.lock(); lines.append(line); lock.unlock() }
+    var text: String { lock.lock(); defer { lock.unlock() }; return lines.joined(separator: "\n") }
+}
+
+struct TracingClient: HTTPClient {
+    let inner: HTTPClient
+    let log: TraceLog
+    func fetch(_ request: HTTPRequest) async throws -> HTTPResponse {
+        log.add("  → \(request.method) \(request.url)")
+        if let body = request.body, let text = String(data: body, encoding: .utf8) { log.add("    body: \(text.prefix(300))") }
+        do {
+            let response = try await inner.fetch(request)
+            let limit = Int(ProcessInfo.processInfo.environment["TRACE_CHARS"] ?? "") ?? 1500
+            let snippet = response.body.replacingOccurrences(of: "\n", with: " ").prefix(limit)
+            log.add("  ← \(response.statusCode) \(response.finalURL) (\(response.body.count) chars)\n    \(snippet)")
+            return response
+        } catch {
+            log.add("  ✗ \(error)")
+            throw error
+        }
+    }
+}
+
+if args.count >= 4, args[1] == "--trace" {
+    let wanted = Set((try? String(contentsOfFile: args[2], encoding: .utf8))?
+        .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } ?? [])
+    var sources: [BookSource] = []
+    var seen = Set<String>()
+    for path in args.dropFirst(3) {
+        guard let data = FileManager.default.contents(atPath: path),
+              let objects = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { continue }
+        for raw in objects {
+            guard let objectData = try? JSONSerialization.data(withJSONObject: raw),
+                  let source = try? JSONDecoder().decode(BookSource.self, from: objectData) else { continue }
+            let key = source.bookSourceUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            if wanted.contains(key), seen.insert(key).inserted { sources.append(source) }
+        }
+    }
+    print("tracing \(sources.count) of \(wanted.count) listed sources")
+    let inner = URLSessionHTTPClient()
+    let width = Int(ProcessInfo.processInfo.environment["SURVEY_CONCURRENCY"] ?? "") ?? 12
+    await withTaskGroup(of: String.self) { group in
+        var iterator = sources.makeIterator()
+        func addNext() {
+            guard let source = iterator.next() else { return }
+            group.addTask {
+                let log = TraceLog()
+                log.add("\n========== \(source.bookSourceName) | \(source.bookSourceUrl)")
+                let client = TracingClient(inner: inner, log: log)
+                for keyword in ["我的", "斗罗大陆"] {
+                    var outcome: SourceValidationOutcome?
+                    for await o in SourceValidationService.validate(sources: [source], keyword: keyword, depth: .content, httpClient: client) { outcome = o }
+                    let stages = outcome?.stageResults ?? []
+                    for stage in stages { log.add("  [\(stage.stage.displayName)] \(stage.success ? "OK" : "FAIL") \(stage.detail.prefix(400))") }
+                    if let search = stages.first(where: { $0.stage == .search }), !search.success, search.detail.hasPrefix("0 ") { continue }
+                    break
+                }
+                return log.text
+            }
+        }
+        for _ in 0..<width { addNext() }
+        while let text = await group.next() {
+            print(text)
+            addNext()
+        }
+    }
+    exit(0)
+}
 guard args.count >= 3 else {
     log("usage: SourceSurvey <outDir> <file.json>...")
     exit(2)
