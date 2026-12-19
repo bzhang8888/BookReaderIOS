@@ -98,7 +98,7 @@
 - [x] 补上词典规则、自定义搜索引擎、自定义朗读引擎、封面相册、书架分组这 5 类数据 —— `BackupCategory.swift:8-9`
 
 ### 本地书籍导入
-- [ ] EPUB / PDF 导入（目前完全没有，建议优先）—— `LocalBookListView.swift:94`
+- [x] EPUB / PDF 导入 —— 纯 Swift `Inflate`（DEFLATE 解压）+ `ZipReader` + `EpubImporter`（NCX/EPUB3 nav 目录覆盖到 spine 上分章：单文件多锚点会拆分、无目录项的续页并入上一章、纯图片页丢弃、DRM 加密拒绝），`PdfTextChapterizer`（PDFKit 取文字在 app 侧；包里做断行重排、去页码、按分章规则切分，没有章节标题就按每 10 页分段）。`LocalBookListView` 支持选 .epub/.pdf，解析放在后台任务。WebDAV 导入仍只支持 .txt（`HTTPClient` 只返回字符串、拿不到原始字节，要先改它）
 - [x] UTF-16 编码自动检测 —— `CharsetDetector.swift:46-77`
 - [x] 重复导入检测 —— `LocalBookListView.swift:186-206`（按标题去重，命中则原地替换内容并保留 id/书签，而不是产生重复条目）
 - [x] 多文件批量导入 —— `LocalBookListView.swift:94-96`（`allowsMultipleSelection`，逐文件独立 try/catch，失败互不影响）

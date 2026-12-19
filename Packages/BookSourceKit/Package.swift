@@ -38,7 +38,8 @@ let package = Package(
             dependencies: [
                 "BookSourceModel",
                 "RuleEngine",
-                "NetworkClient"
+                "NetworkClient",
+                "SwiftSoup"
             ]
         ),
         .target(

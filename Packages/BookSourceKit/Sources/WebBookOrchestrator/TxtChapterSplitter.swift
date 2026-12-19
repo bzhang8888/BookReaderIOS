@@ -5,7 +5,7 @@ import Foundation
 /// "第一章 开始" scattered through the raw text. This is a from-scratch heuristic tuned against
 /// common Chinese novel formatting conventions, not a port of Legado's own TXT分章 pattern.
 public enum TxtChapterSplitter {
-    public struct Chapter: Equatable {
+    public struct Chapter: Equatable, Sendable {
         public var title: String
         public var text: String
 
