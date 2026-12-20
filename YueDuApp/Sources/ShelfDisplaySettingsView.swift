@@ -24,6 +24,7 @@ enum ShelfDisplaySettings {
     static let showCoverKey = "shelf.showCover"
     static let showUnreadKey = "shelf.showUnread"
     static let showLatestChapterKey = "shelf.showLatestChapter"
+    static let showProgressKey = "shelf.showProgress"
     static let autoRefreshKey = ShelfAutoUpdatePolicy.enabledKey
     /// `ShelfLayout` raw value: 列表 / 网格 3–6 列.
     static let layoutKey = "shelf.layout"
@@ -37,6 +38,7 @@ struct ShelfDisplaySettingsView: View {
     @AppStorage(ShelfDisplaySettings.showCoverKey) private var showCover = true
     @AppStorage(ShelfDisplaySettings.showUnreadKey) private var showUnread = true
     @AppStorage(ShelfDisplaySettings.showLatestChapterKey) private var showLatestChapter = true
+    @AppStorage(ShelfDisplaySettings.showProgressKey) private var showProgress = true
     @AppStorage(ShelfDisplaySettings.autoRefreshKey) private var autoRefreshOnLaunch = true
     @AppStorage(ShelfDisplaySettings.layoutKey) private var layoutRaw = ShelfLayout.list.rawValue
 
@@ -71,6 +73,7 @@ struct ShelfDisplaySettingsView: View {
                     Toggle("封面", isOn: $showCover)
                     Toggle("未读章节数", isOn: $showUnread)
                     Toggle("最新章节", isOn: $showLatestChapter)
+                    Toggle("阅读进度", isOn: $showProgress)
                 }
                 Section {
                     Toggle("打开 App 时自动检查更新", isOn: $autoRefreshOnLaunch)

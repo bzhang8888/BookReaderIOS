@@ -16,6 +16,7 @@ struct ShelfView: View {
     @AppStorage(ShelfDisplaySettings.showCoverKey) private var showCover = true
     @AppStorage(ShelfDisplaySettings.showUnreadKey) private var showUnread = true
     @AppStorage(ShelfDisplaySettings.showLatestChapterKey) private var showLatestChapter = true
+    @AppStorage(ShelfDisplaySettings.showProgressKey) private var showProgress = true
     @State private var isShowingDisplaySettings = false
     /// Default-cover pool from the 封面图集 group marked default (see `CoverGalleryGroupStore`).
     @State private var defaultCoverPool: CoverGalleryPicker.Pool?
@@ -518,6 +519,9 @@ struct ShelfView: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
+            if showProgress, let progress = book.readingProgress, let text = book.readingProgressText {
+                progressBar(progress, text: layout.columns >= 5 ? nil : text)
+            }
             if layout.columns <= 4, let author = book.customAuthor ?? book.author, !author.isEmpty {
                 Text(author)
                     .font(.caption2)
@@ -901,6 +905,9 @@ struct ShelfView: View {
             if showLatestChapter, let last = book.lastChapterTitle, !last.isEmpty {
                 shelfInfoRow(icon: "text.book.closed", text: "最新: \(last)")
             }
+            if showProgress, let progress = book.readingProgress, let text = book.readingProgressText {
+                progressBar(progress, text: text)
+            }
             // With the cover hidden the unread badge has nowhere to sit, so it moves inline.
             if !showCover, showUnread, let unread = unreadCount(for: book), unread > 0 {
                 shelfInfoRow(icon: "circle.fill", text: "\(unread) 章未读")
@@ -914,6 +921,23 @@ struct ShelfView: View {
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.unitsStyle = .short
         return formatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    /// 阅读进度: a thin bar (chapters read of the total) and, where there's room, the percentage.
+    private func progressBar(_ progress: Double, text: String?) -> some View {
+        HStack(spacing: 6) {
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .tint(.accentColor)
+            if let text {
+                Text(text)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("阅读进度 " + (text ?? "\(Int(progress * 100))%"))
     }
 
     private func shelfInfoRow(icon: String, text: String) -> some View {
