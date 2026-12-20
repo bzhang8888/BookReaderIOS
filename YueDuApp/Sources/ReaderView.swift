@@ -58,6 +58,8 @@ struct ReaderView: View {
     /// context type's own doc comment.
     @State private var chapterSourcePicker: ChapterSourcePickerContext?
     @State private var isShowingToc = false
+    /// Cover/intro for the book-info page shown above chapter 1 in scroll mode.
+    @State private var bookInfoForCover: BookInfo?
     @State private var isShowingContentSearch = false
     @State private var isShowingAISummary = false
     @State private var isShowingDictLookup = false
@@ -622,11 +624,13 @@ struct ReaderView: View {
                     // exactly the 4 the reference shows.
                     HStack {
                         bottomFunctionButton(icon: "list.bullet", label: "目录") {
-                            isShowingToc = true
+                            openTocClosingMenus()
                         }
                         Spacer()
                         bottomFunctionButton(icon: isBrightnessVisible ? "sun.max.fill" : "sun.max", label: "亮度") {
                             isBrightnessVisible.toggle()
+                        if isBrightnessVisible { isSettingsPanelVisible = false }
+                            if isBrightnessVisible { isSettingsPanelVisible = false }
                         }
                         Spacer()
                         bottomFunctionButton(icon: theme == .night ? "moon.fill" : "moon", label: "深色") {
@@ -635,6 +639,8 @@ struct ReaderView: View {
                         Spacer()
                         bottomFunctionButton(icon: "gearshape", label: "设置") {
                             isSettingsPanelVisible.toggle()
+                        if isSettingsPanelVisible { isBrightnessVisible = false }
+                            if isSettingsPanelVisible { isBrightnessVisible = false }
                         }
                     }
                 }
@@ -796,10 +802,22 @@ struct ReaderView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: isChromeVisible)
+        // Real usage feedback: after adjusting something in 设置 and closing the menu, the next
+        // time the menu opened it came back still showing the settings panel instead of the normal
+        // menu. Closing the menu now always resets it to its default state.
+        .onChange(of: isChromeVisible) { _, visible in
+            if !visible {
+                isSettingsPanelVisible = false
+                isBrightnessVisible = false
+            }
+        }
         // Keyed on source+index (not just index) so switching source always triggers a reload even
         // on the rare occasion the new chapter index happens to numerically match the old one --
         // `.task(id:)` only refires when its id value actually changes.
         .task(id: "\(source.bookSourceUrl)#\(currentIndex)") { await load() }
+        .task(id: "\(bookUrl)#\(currentIndex == 0)") {
+            if currentIndex == 0 { await loadBookInfoForCover() }
+        }
         .task { httpTTSEngines = (try? await env.httpTTSEngineStore.all()) ?? [] }
         return stage2
             .sheet(isPresented: $isShowingStyleSheet) {
@@ -1372,6 +1390,15 @@ struct ReaderView: View {
         }
     }
 
+    /// Real usage feedback: tapping 目录 while the 设置 panel was open slid the table of contents
+    /// in on top of the still-open settings. Close the menu (and its panels) first, then show it.
+    private func openTocClosingMenus() {
+        isSettingsPanelVisible = false
+        isBrightnessVisible = false
+        isChromeVisible = false
+        isShowingToc = true
+    }
+
     private func toggleAutoScroll() {
         if isAutoScrolling {
             stopAutoScroll()
@@ -1673,10 +1700,8 @@ struct ReaderView: View {
             // reads it -- so dragging and flinging never rebuild page text.
             ScrollPageStack(
                 state: scrollOffsetState,
-                pageHeight: contentSize.height,
-                previous: pageSlot(relativeIndex: -1, size: contentSize),
-                current: pageSlot(relativeIndex: 0, size: contentSize),
-                next: pageSlot(relativeIndex: 1, size: contentSize)
+                fallbackHeight: contentSize.height,
+                slots: scrollSlots(size: contentSize)
             )
             .frame(width: contentSize.width, height: contentSize.height, alignment: .topLeading)
             .clipped()
@@ -1732,34 +1757,173 @@ struct ReaderView: View {
     /// preview genuinely hasn't finished loading. `commitPageOffset` already refuses to scroll past
     /// that boundary, so an empty slot here is only ever visible for a fraction of a drag before it
     /// clamps, not something a user can actually linger on.
+    /// Contiguous run of slots around the current page: up to 2 before it (an animated backward
+    /// turn slides a whole screen) and up to 4 after it (a chapter's last page can be only a line
+    /// or two, so several short slots may be needed to fill the screen below a long one).
+    private func scrollSlots(size: CGSize) -> [ScrollSlot] {
+        var slots: [ScrollSlot] = []
+        for relative in 0...4 {
+            guard let content = slotContent(relativeIndex: relative) else { break }
+            slots.append(ScrollSlot(relative: relative, key: content.key, view: AnyView(slotView(content, size: size))))
+        }
+        for relative in stride(from: -1, through: -2, by: -1) {
+            guard let content = slotContent(relativeIndex: relative) else { break }
+            slots.append(ScrollSlot(relative: relative, key: content.key, view: AnyView(slotView(content, size: size))))
+        }
+        return slots
+    }
+
     @ViewBuilder
-    private func pageSlot(relativeIndex: Int, size: CGSize) -> some View {
-        if let resolved = resolvedPage(relativeIndex: relativeIndex) {
+    private func slotView(_ content: ScrollSlotContent, size: CGSize) -> some View {
+        switch content {
+        case .bookInfo:
+            bookInfoPage(size: size)
+        case .page(let resolved):
             VStack(alignment: .leading, spacing: 0) {
                 // Real usage feedback, with a reference screenshot, wanted a chapter's title shown
                 // inline the moment its first page comes into view (not just the top bar's own
-                // title) -- rendered directly inside this fixed-height slot rather than as its own
-                // separate page, so it doesn't need the paginator to reserve space for it; on very
-                // large font sizes this can mean a chapter's very first page shows marginally less
-                // body text than its other pages, an acceptable trade against the complexity of
-                // giving the heading its own slot in the page-index math.
+                // title). Slots are stacked by their real height now, so the heading simply makes
+                // a chapter's first slot a little taller instead of overlapping anything.
                 if resolved.isFirstPageOfChapter {
                     chapterHeading(resolved.chapterTitle)
                 }
                 pageBlock(resolved.pageIndex, layout: resolved.layout, isCurrentChapter: resolved.isCurrentChapter)
-                Spacer(minLength: 0)
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
-        } else {
-            Color.clear.frame(width: size.width, height: size.height)
+            .frame(width: size.width, alignment: .topLeading)
+            // A clear break between chapters (the reference app leaves the rest of the screen
+            // after a chapter's last line empty before the next title); between two pages of the
+            // same chapter there is no extra gap at all.
+            .padding(.bottom, resolved.isLastPageOfChapter ? max(size.height * 0.12, 48) : 0)
         }
+    }
+
+    /// The book's own page in front of chapter 1 -- real usage feedback: scrolling up past the
+    /// first chapter used to show nothing but an empty screen. Shows the same things the detail
+    /// page leads with (cover, name, author, source, intro).
+    private func bookInfoPage(size: CGSize) -> some View {
+        let textColor = theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex))
+        return VStack(spacing: 14) {
+            Spacer(minLength: size.height * 0.08)
+            AsyncImage(url: bookInfoForCover?.coverUrl.flatMap(URL.init(string:))) { phase in
+                if let image = phase.image {
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(textColor.opacity(0.08))
+                        .overlay {
+                            Text(bookTitle)
+                                .font(.headline)
+                                .foregroundStyle(textColor.opacity(0.6))
+                                .multilineTextAlignment(.center)
+                                .padding(8)
+                        }
+                }
+            }
+            .frame(width: 120, height: 168)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
+
+            Text(bookTitle)
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+                .foregroundStyle(textColor)
+            if let author = bookAuthor ?? bookInfoForCover?.author, !author.isEmpty {
+                Text(author)
+                    .font(.subheadline)
+                    .foregroundStyle(textColor.opacity(0.7))
+            }
+            HStack(spacing: 8) {
+                ForEach(bookInfoTags, id: \.self) { tag in
+                    Text(tag)
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(textColor.opacity(0.08), in: Capsule())
+                        .foregroundStyle(textColor.opacity(0.75))
+                }
+            }
+            if let intro = bookInfoForCover?.intro?.trimmingCharacters(in: .whitespacesAndNewlines), !intro.isEmpty {
+                Text(intro)
+                    .font(.subheadline)
+                    .lineSpacing(4)
+                    .foregroundStyle(textColor.opacity(0.8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+            }
+            Spacer(minLength: 24)
+            Label("上滑开始阅读", systemImage: "chevron.up")
+                .font(.caption)
+                .foregroundStyle(textColor.opacity(0.45))
+                .padding(.bottom, 24)
+        }
+        .padding(.horizontal, 8)
+        .frame(width: size.width, alignment: .top)
+        .frame(minHeight: size.height, alignment: .top)
+    }
+
+    private var bookInfoTags: [String] {
+        var tags: [String] = [source.bookSourceName]
+        if let kind = bookInfoForCover?.kind {
+            tags += kind.split(whereSeparator: { ",，/ ".contains($0) }).map(String.init).filter { !$0.isEmpty }.prefix(2)
+        }
+        tags.append("共\(chapters.count)章")
+        return tags.filter { !$0.isEmpty }
+    }
+
+    /// Loads what the book-info page shows -- the shelf copy first (no network), the source's
+    /// detail page only when the shelf has neither a cover nor an intro.
+    private func loadBookInfoForCover() async {
+        guard bookInfoForCover == nil else { return }
+        if let shelf = try? await env.shelfStore.book(bookUrl: bookUrl),
+           shelf.coverUrl?.isEmpty == false || shelf.intro?.isEmpty == false {
+            bookInfoForCover = BookInfo(
+                name: shelf.name, author: shelf.author, intro: shelf.intro, coverUrl: shelf.coverUrl, tocUrl: shelf.tocUrl
+            )
+            return
+        }
+        if let info = try? await BookInfoService.fetchBookInfo(source: source, bookURL: bookUrl, httpClient: env.httpClient) {
+            bookInfoForCover = info
+        }
+    }
+
+    private enum ScrollSlotContent {
+        case page(ResolvedPage)
+        case bookInfo
+
+        var key: String {
+            switch self {
+            case .bookInfo:
+                return "bookInfo"
+            case .page(let page):
+                let range = page.layout.pages[page.pageIndex]
+                return "\(page.chapterIndex):\(range.location):\(range.length)"
+            }
+        }
+    }
+
+    /// `resolvedPage`, plus the book-info page sitting right before chapter 1's first page.
+    private func slotContent(relativeIndex: Int) -> ScrollSlotContent? {
+        if let page = resolvedPage(relativeIndex: relativeIndex) { return .page(page) }
+        if currentIndex == 0, pageLayout != nil, currentPageIndexInChapter + relativeIndex == -1 {
+            return .bookInfo
+        }
+        return nil
+    }
+
+    /// Measured height of a slot (screen height until it has been rendered once), `nil` when
+    /// there's no slot there.
+    private func slotHeight(relativeIndex: Int) -> CGFloat? {
+        guard let content = slotContent(relativeIndex: relativeIndex) else { return nil }
+        return scrollOffsetState.heights[content.key] ?? scrollPageSize.height
     }
 
     private struct ResolvedPage {
         let layout: ChapterPageLayout
         let pageIndex: Int
+        let chapterIndex: Int
         let chapterTitle: String
         let isFirstPageOfChapter: Bool
+        var isLastPageOfChapter: Bool { pageIndex == layout.pages.count - 1 }
         /// Whether this slot's `layout` is `self.pageLayout` (the chapter `text`/`chapter`/
         /// `pageLayout` state already describes) rather than a neighboring `prevChapterPreview`'s/
         /// `nextChapterPreview`'s own pagination. `pageBlock`'s long-press menu needs this: its
@@ -1782,7 +1946,8 @@ struct ReaderView: View {
         let target = currentPageIndexInChapter + relativeIndex
         if let pageLayout, pageLayout.pages.indices.contains(target) {
             return ResolvedPage(
-                layout: pageLayout, pageIndex: target, chapterTitle: chapter.title, isFirstPageOfChapter: target == 0,
+                layout: pageLayout, pageIndex: target, chapterIndex: chapter.index, chapterTitle: chapter.title,
+                isFirstPageOfChapter: target == 0,
                 isCurrentChapter: true
             )
         }
@@ -1790,7 +1955,8 @@ struct ReaderView: View {
             let idx = layout.pages.count + target
             guard layout.pages.indices.contains(idx) else { return nil }
             return ResolvedPage(
-                layout: layout, pageIndex: idx, chapterTitle: preview.title, isFirstPageOfChapter: idx == 0,
+                layout: layout, pageIndex: idx, chapterIndex: preview.index, chapterTitle: preview.title,
+                isFirstPageOfChapter: idx == 0,
                 isCurrentChapter: false
             )
         }
@@ -1798,7 +1964,8 @@ struct ReaderView: View {
             let idx = target - pageLayout.pages.count
             guard layout.pages.indices.contains(idx) else { return nil }
             return ResolvedPage(
-                layout: layout, pageIndex: idx, chapterTitle: preview.title, isFirstPageOfChapter: idx == 0,
+                layout: layout, pageIndex: idx, chapterIndex: preview.index, chapterTitle: preview.title,
+                isFirstPageOfChapter: idx == 0,
                 isCurrentChapter: false
             )
         }
@@ -1822,28 +1989,56 @@ struct ReaderView: View {
     private func commitPageOffset(_ newOffset: CGFloat) -> Bool {
         var offset = newOffset
         var clamped = false
-        let pageHeight = scrollPageSize.height
-        guard pageHeight > 0 else {
+        let screenHeight = scrollPageSize.height
+        guard screenHeight > 0 else {
             dragOffset = 0
             return true
         }
-        // `>=`/`<=`, not strict -- `animatedPageStep` targets an offset of *exactly* one page height
-        // (a full, deliberate page turn), which a strict `>`/`<` here would never actually cross.
-        while offset >= pageHeight {
-            guard stepToPreviousPage() else {
-                offset = pageHeight
-                clamped = true
-                break
-            }
-            offset -= pageHeight
+        // Invariant after this: the current page is the one covering the top edge of the screen,
+        // i.e. `offset` sits in `(-currentHeight, 0]` -- except while the book-info page in front
+        // of chapter 1 is pulled into view, which isn't a page of its own (offset up to its height).
+        // Slots have their own measured heights now (not one fixed screen height), so each
+        // crossing subtracts exactly the height of the page being crossed.
+        while let currentHeight = slotHeight(relativeIndex: 0), offset <= -currentHeight {
+            guard stepToNextPage() else { break }
+            offset += currentHeight
         }
-        while offset <= -pageHeight {
-            guard stepToNextPage() else {
-                offset = -pageHeight
-                clamped = true
+        while offset > 0 {
+            guard let previous = slotContent(relativeIndex: -1) else { break }
+            if case .bookInfo = previous { break }
+            let previousHeight = slotHeight(relativeIndex: -1) ?? screenHeight
+            guard stepToPreviousPage() else { break }
+            offset -= previousHeight
+        }
+        // End of what's loaded below (end of the book, or the next chapter not fetched yet): stop
+        // once the last line reaches the bottom of the screen instead of scrolling into nothing.
+        var below: CGFloat = 0
+        var relative = 0
+        var reachedEnd = false
+        while below < screenHeight * 2 {
+            guard let height = slotHeight(relativeIndex: relative) else {
+                reachedEnd = true
                 break
             }
-            offset += pageHeight
+            below += height
+            relative += 1
+        }
+        if reachedEnd, offset + below < screenHeight {
+            offset = screenHeight - below
+            clamped = true
+        }
+        // Start of what's loaded above.
+        if offset > 0 {
+            if case .bookInfo? = slotContent(relativeIndex: -1) {
+                let infoHeight = slotHeight(relativeIndex: -1) ?? screenHeight
+                if offset > infoHeight {
+                    offset = infoHeight
+                    clamped = true
+                }
+            } else {
+                offset = 0
+                clamped = true
+            }
         }
         // Real-device testing: holding a finger down past a page boundary (not lifting, sometimes
         // barely moving at all) kept advancing pages over and over for as long as the touch stayed
@@ -1905,20 +2100,37 @@ struct ReaderView: View {
     private func animatedPageStep(direction: Int) {
         guard pendingPageStepTask == nil else { return }
         flingDriver.stop()
-        let pageHeight = scrollPageSize.height
-        guard pageHeight > 0 else { return }
-        // A *fixed* target (one page height, not `dragOffset` plus one page height) -- matches
-        // Legado_Max's own `calcNextPageOffset`/`calcPrevPageOffset`, which compute a turn distance
-        // from wherever the current page is already sitting, not always a blind full page's worth on
-        // top of that. A live drag can leave `dragOffset` resting at any sub-page position (that's
-        // the whole point of not snapping back on release -- see its own doc comment); if a button
-        // press right after that just added a fixed `±pageHeight` to whatever `dragOffset` already
-        // was, the result would overshoot the next boundary by however much of the current page was
-        // already scrolled, landing mid-page instead of cleanly on the next one. Animating toward
-        // this fixed target from `dragOffset`'s actual current value still gives a shorter/longer
-        // slide depending on how close the rest position already was -- just correctly *ends* exactly
-        // on the next/previous page boundary (`dragOffset` settling back to precisely 0) every time.
-        let targetOffset: CGFloat = direction > 0 ? -pageHeight : pageHeight
+        let screenHeight = scrollPageSize.height
+        guard screenHeight > 0 else { return }
+        // Pages have their own heights now, so a tap/volume-key turn scrolls by one screen (less
+        // a line, so the last line read stays visible at the top) -- `commitPageOffset` crosses
+        // however many page boundaries that covers and clamps at the ends of what's loaded.
+        let overlap = CGFloat(fontSize + lineSpacing)
+        let distance = max(screenHeight - overlap, screenHeight * 0.5)
+        var targetOffset: CGFloat = direction > 0 ? dragOffset - distance : dragOffset + distance
+        // Don't animate past the ends of what's loaded (the commit would only snap it back).
+        if direction > 0 {
+            var below: CGFloat = 0
+            var relative = 0
+            while let height = slotHeight(relativeIndex: relative), relative <= 4 {
+                below += height
+                relative += 1
+            }
+            if slotHeight(relativeIndex: relative) == nil {
+                targetOffset = max(targetOffset, min(screenHeight - below, dragOffset))
+            }
+        } else {
+            var above: CGFloat = 0
+            var relative = -1
+            while let height = slotHeight(relativeIndex: relative), relative >= -2 {
+                above += height
+                relative -= 1
+            }
+            if slotHeight(relativeIndex: relative) == nil {
+                targetOffset = min(targetOffset, max(above, dragOffset))
+            }
+        }
+        guard abs(targetOffset - dragOffset) > 1 else { return }
         animateAndCommit(to: targetOffset, duration: 0.25, animation: .easeInOut(duration: 0.25))
     }
 
@@ -2014,7 +2226,17 @@ struct ReaderView: View {
                 }
             }
         }
-        .padding(.vertical, 8)
+        // No vertical padding of its own: consecutive pages are stacked edge to edge, so the gap
+        // between one page's last line and the next page's first line is just the normal spacing
+        // -- line spacing when a paragraph continues onto the next page, paragraph spacing when the
+        // next page starts a new one.
+        .padding(.bottom, nextPageContinuesParagraph(index, layout: layout) ? lineSpacing : paragraphSpacing)
+    }
+
+    private func nextPageContinuesParagraph(_ index: Int, layout: ChapterPageLayout) -> Bool {
+        guard let last = layout.chunks(forPage: index).last?.paragraphIndex,
+              let next = layout.chunks(forPage: index + 1).first?.paragraphIndex else { return false }
+        return last == next
     }
 
     /// The custom long-press menu's actual items -- see `pageBlock`'s `.contextMenu` doc comment for

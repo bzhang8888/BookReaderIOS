@@ -11,25 +11,76 @@ import Observation
 @Observable
 final class ScrollOffsetState {
     var offset: CGFloat = 0
+    /// Measured on-screen height of each rendered slot, keyed by `ScrollSlot.key`. Real usage
+    /// feedback: every page used to occupy exactly one screen height, so the unused space at the
+    /// bottom of each page (a page rarely ends exactly on the last pixel) showed up as a visible
+    /// gap between page 1 and page 2 while scrolling. Slots are now stacked by their real rendered
+    /// height, so consecutive pages join with ordinary line/paragraph spacing.
+    var heights: [String: CGFloat] = [:]
 }
 
-/// Positions the three pre-built page slots by the live offset. The slot views are built once by
+/// One page (or the book-info page before chapter 1) in the scroll-mode stack.
+struct ScrollSlot: Identifiable {
+    /// Position relative to the current page: 0 = current, -1 = previous, +1 = next ...
+    let relative: Int
+    /// Stable identity of the content (chapter + character range), so a measured height is
+    /// reused only for exactly the same text.
+    let key: String
+    let view: AnyView
+    var id: Int { relative }
+}
+
+/// Positions the pre-built page slots by the live offset. The slot views are built by
 /// `ReaderView` (when the current page changes) and passed in as values; per-frame work here is
-/// just three `.offset` changes.
-struct ScrollPageStack<Previous: View, Current: View, Next: View>: View {
+/// just one `.offset` change per slot.
+struct ScrollPageStack: View {
     let state: ScrollOffsetState
-    let pageHeight: CGFloat
-    let previous: Previous
-    let current: Current
-    let next: Next
+    /// Used for a slot that hasn't been measured yet (its first frame on screen).
+    let fallbackHeight: CGFloat
+    let slots: [ScrollSlot]
 
     var body: some View {
         let offset = state.offset
+        let positions = ScrollSlotLayout.positions(
+            relatives: slots.map(\.relative),
+            height: { relative in
+                guard let slot = slots.first(where: { $0.relative == relative }) else { return fallbackHeight }
+                return state.heights[slot.key] ?? fallbackHeight
+            }
+        )
         ZStack(alignment: .topLeading) {
-            previous.offset(y: offset - pageHeight)
-            current.offset(y: offset)
-            next.offset(y: offset + pageHeight)
+            ForEach(slots) { slot in
+                slot.view
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { height in
+                        if abs((state.heights[slot.key] ?? -1) - height) > 0.5 {
+                            state.heights[slot.key] = height
+                        }
+                    }
+                    .offset(y: offset + (positions[slot.relative] ?? 0))
+            }
         }
+    }
+}
+
+enum ScrollSlotLayout {
+    /// Top edge of each slot relative to the current page's top: pages after the current one
+    /// follow its bottom edge, pages before it end at its top edge.
+    static func positions(relatives: [Int], height: (Int) -> CGFloat) -> [Int: CGFloat] {
+        var result: [Int: CGFloat] = [0: 0]
+        var below: CGFloat = 0
+        for relative in relatives.filter({ $0 > 0 }).sorted() {
+            below += height(relative - 1)
+            result[relative] = below
+        }
+        var above: CGFloat = 0
+        for relative in relatives.filter({ $0 < 0 }).sorted(by: >) {
+            above += height(relative)
+            result[relative] = -above
+        }
+        return result
     }
 }
 

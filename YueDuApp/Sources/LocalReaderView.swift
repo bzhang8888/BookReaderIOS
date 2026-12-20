@@ -273,6 +273,14 @@ struct LocalReaderView: View {
         }
     }
 
+    /// Same as `ReaderView.openTocClosingMenus`: the 目录 drawer shouldn't open on top of the
+    /// still-expanded settings/brightness panels.
+    private func openTocClosingMenus() {
+        isSettingsPanelVisible = false
+        isBrightnessVisible = false
+        isShowingToc = true
+    }
+
     var body: some View {
         ScrollViewReader { scrollProxy in
         Group {
@@ -404,11 +412,12 @@ struct LocalReaderView: View {
                 // enough to need an overflow menu for it.
                 HStack {
                     bottomFunctionButton(icon: "list.bullet", label: "目录") {
-                        isShowingToc = true
+                        openTocClosingMenus()
                     }
                     Spacer()
                     bottomFunctionButton(icon: isBrightnessVisible ? "sun.max.fill" : "sun.max", label: "亮度") {
                         isBrightnessVisible.toggle()
+                        if isBrightnessVisible { isSettingsPanelVisible = false }
                     }
                     Spacer()
                     bottomFunctionButton(icon: theme == .night ? "moon.fill" : "moon", label: "深色") {
@@ -417,6 +426,7 @@ struct LocalReaderView: View {
                     Spacer()
                     bottomFunctionButton(icon: "gearshape", label: "设置") {
                         isSettingsPanelVisible.toggle()
+                        if isSettingsPanelVisible { isBrightnessVisible = false }
                     }
                 }
             }
