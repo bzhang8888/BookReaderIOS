@@ -82,6 +82,8 @@ struct ShelfView: View {
     /// Short note after an automatic / pull-to-refresh check (the toolbar button keeps its alert).
     @State private var updateNote: String?
     @AppStorage(ShelfDisplaySettings.autoRefreshKey) private var autoRefreshOnLaunch = true
+    @AppStorage(ShelfDisplaySettings.layoutKey) private var layoutRaw = ShelfLayout.list.rawValue
+    private var layout: ShelfLayout { ShelfLayout(stored: layoutRaw) }
     private static var didAutoCheckThisLaunch = false
     /// CI's screenshot runs pass one of these launch arguments; a real launch never does.
     private static var isUITesting: Bool {
@@ -151,9 +153,7 @@ struct ShelfView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                shelfListContent
-            }
+            shelfContainer
             .safeAreaInset(edge: .top, spacing: 0) {
                 if showsTabBar { groupTabBar }
             }
@@ -365,6 +365,157 @@ struct ShelfView: View {
                 Text("这个分组里还没有书").foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// 列表 or 网格 (书架显示设置 → 布局).
+    @ViewBuilder
+    private var shelfContainer: some View {
+        if layout.isGrid && !books.isEmpty {
+            ScrollView {
+                shelfGridContent
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+            }
+        } else {
+            List {
+                shelfListContent
+            }
+        }
+    }
+
+    /// The cover grid: same grouping (分区 / 标签页 / 不分组), selection mode and actions as the
+    /// list, one cover card per book.
+    @ViewBuilder
+    private var shelfGridContent: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: layout.columns)
+        if groupMode == .sections && hasAnyGroup {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 16, pinnedViews: [.sectionHeaders]) {
+                ForEach(groupedSections, id: \.key) { section in
+                    Section {
+                        ForEach(section.books, id: \.bookUrl) { book in
+                            gridCell(book)
+                        }
+                    } header: {
+                        Text(section.key)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                            .background(.background)
+                    }
+                }
+            }
+        } else {
+            let shown = visibleBooks
+            if shown.isEmpty {
+                Text("这个分组里还没有书")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                    ForEach(shown) { book in
+                        gridCell(book)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func gridCell(_ book: ShelfBook) -> some View {
+        if isSelecting {
+            Button {
+                toggleSelection(book)
+            } label: {
+                gridCellContent(book)
+                    .overlay(alignment: .topLeading) {
+                        Image(systemName: selectedBookUrls.contains(book.bookUrl) ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, selectedBookUrls.contains(book.bookUrl) ? Color.accentColor : Color.black.opacity(0.35))
+                            .padding(4)
+                    }
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink {
+                ShelfBookResumeView(book: book)
+            } label: {
+                gridCellContent(book)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button {
+                    actionTarget = book
+                } label: {
+                    Label("更多操作", systemImage: "ellipsis.circle")
+                }
+                Button {
+                    detailTarget = book
+                } label: {
+                    Label("详情", systemImage: "info.circle")
+                }
+                Button {
+                    Task { await togglePinned(book) }
+                } label: {
+                    pinLabel(for: book)
+                }
+                Button {
+                    changeSourceTarget = book
+                } label: {
+                    Label("换源", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+        }
+    }
+
+    private func gridCellContent(_ book: ShelfBook) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topTrailing) {
+                Color.clear
+                    .aspectRatio(3 / 4, contentMode: .fit)
+                    .overlay { coverImage(book) }
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(alignment: .bottomLeading) {
+                        if book.pinnedAt != nil {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.white)
+                                .padding(4)
+                                .background(Color.indigo, in: Circle())
+                                .padding(4)
+                        }
+                    }
+                    .overlay {
+                        if updatingBookUrls.contains(book.bookUrl) {
+                            ProgressView()
+                                .padding(6)
+                                .background(.thinMaterial, in: Circle())
+                        }
+                    }
+                if showUnread, let unread = unreadCount(for: book), unread > 0 {
+                    Text(unread > 99 ? "99+" : "\(unread)")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.red, in: Capsule())
+                        .offset(x: 4, y: -4)
+                }
+            }
+            Text(book.customName ?? book.name)
+                .font(layout.columns >= 5 ? .caption : .footnote)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(.primary)
+            if layout.columns <= 4, let author = book.customAuthor ?? book.author, !author.isEmpty {
+                Text(author)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
     }
 
     /// Legado's bookshelf group `TabLayout`: horizontally scrolling chips above the list.
@@ -640,21 +791,27 @@ struct ShelfView: View {
         .padding(.vertical, 2)
     }
 
+    /// The book's cover, else a default-gallery picture, else a placeholder -- shared by the list
+    /// row thumbnail and the grid card.
+    private func coverImage(_ book: ShelfBook) -> some View {
+        AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
+            if let image = phase.image {
+                image.resizable().aspectRatio(contentMode: .fill)
+            } else if let fallback = defaultCoverPool?.cover(for: book.bookUrl),
+                      (book.coverUrl ?? "").isEmpty || phase.error != nil {
+                // No cover of its own (or it failed to load): Legado's default-cover gallery.
+                LocalImageThumbnail(url: fallback)
+            } else {
+                Rectangle()
+                    .fill(.quaternary)
+                    .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }
+            }
+        }
+    }
+
     private func coverThumbnail(_ book: ShelfBook) -> some View {
         ZStack(alignment: .topTrailing) {
-            AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
-                if let image = phase.image {
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } else if let fallback = defaultCoverPool?.cover(for: book.bookUrl),
-                          (book.coverUrl ?? "").isEmpty || phase.error != nil {
-                    // No cover of its own (or it failed to load): Legado's default-cover gallery.
-                    LocalImageThumbnail(url: fallback)
-                } else {
-                    Rectangle()
-                        .fill(.quaternary)
-                        .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }
-                }
-            }
+            coverImage(book)
             .frame(width: 56, height: 78)
             .clipShape(RoundedRectangle(cornerRadius: 4))
 

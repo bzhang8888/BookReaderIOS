@@ -25,6 +25,8 @@ enum ShelfDisplaySettings {
     static let showUnreadKey = "shelf.showUnread"
     static let showLatestChapterKey = "shelf.showLatestChapter"
     static let autoRefreshKey = ShelfAutoUpdatePolicy.enabledKey
+    /// `ShelfLayout` raw value: 列表 / 网格 3–6 列.
+    static let layoutKey = "shelf.layout"
 }
 
 /// Legado's bookshelf config dialog, reduced to what this shelf actually renders: how groups are
@@ -36,10 +38,22 @@ struct ShelfDisplaySettingsView: View {
     @AppStorage(ShelfDisplaySettings.showUnreadKey) private var showUnread = true
     @AppStorage(ShelfDisplaySettings.showLatestChapterKey) private var showLatestChapter = true
     @AppStorage(ShelfDisplaySettings.autoRefreshKey) private var autoRefreshOnLaunch = true
+    @AppStorage(ShelfDisplaySettings.layoutKey) private var layoutRaw = ShelfLayout.list.rawValue
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Picker("书架布局", selection: $layoutRaw) {
+                        ForEach(ShelfLayout.allCases) { layout in
+                            Text(layout.displayName).tag(layout.rawValue)
+                        }
+                    }
+                } header: {
+                    Text("布局")
+                } footer: {
+                    Text("网格模式一直显示封面；长按封面可以打开操作菜单。")
+                }
                 Section {
                     Picker("分组显示", selection: $groupMode) {
                         ForEach(ShelfGroupDisplayMode.allCases) { mode in
