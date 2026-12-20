@@ -79,7 +79,7 @@ struct ReaderView: View {
     /// 选择文字: the chapter shown in a selectable text view, and what was picked there -- run once
     /// that sheet has closed.
     @State private var textSelection: TextSelectionContext?
-    @State private var pendingSelectionAction: (SelectableTextSheet.Action, String, Int?)?
+    @State private var pendingSelectionAction: (SelectableTextSheet.Action, String, NSRange, Int?)?
     @State private var isShowingBookDetail = false
     @State private var cacheProgressText: String?
     @State private var cacheTask: Task<Void, Never>?
@@ -93,6 +93,10 @@ struct ReaderView: View {
     /// 阅读时长: told about page turns, taps and read-aloud progress, saved every minute and when
     /// the reader closes or the app leaves the foreground.
     @State private var readingTime = ReadingTimeSession()
+    /// This book's 划线 / 笔记 (drawn on the page, listed in the 目录 drawer's 标注 tab), and the one
+    /// being edited.
+    @State private var annotations: [TextAnnotation] = []
+    @State private var editingAnnotation: TextAnnotation?
     @State private var imageHits = ChapterImageHitRegistry()
     @State private var isShowingContentEdit = false
     @State private var isShowingWebSearch = false
@@ -514,7 +518,10 @@ struct ReaderView: View {
                     imageSource: source,
                     imageReferer: chapter.url,
                     imageHits: imageHits,
-                    onViewImage: { viewedImage = ViewedChapterImage(address: $0) }
+                    onViewImage: { viewedImage = ViewedChapterImage(address: $0) },
+                    annotations: currentChapterAnnotations,
+                    onSelectText: { openTextSelection(for: $0, isCurrentChapter: true) },
+                    onEditAnnotation: { id in editingAnnotation = annotations.first { $0.id == id } }
                 )
             } else {
                 scrollModeBody()
@@ -1030,7 +1037,11 @@ struct ReaderView: View {
                     return await Task.detached(priority: .userInitiated) {
                         ReplaceRuleApplier.applyToTitles(rules, titles: titles, bookName: bookName, sourceUrl: sourceUrl)
                     }.value
-                }
+                },
+                annotationSource: AnnotationTabSource(
+                    store: env.annotationStore, bookKey: bookUrl, bookTitle: bookTitle, bookAuthor: bookAuthor ?? "",
+                    onChange: { Task { await reloadAnnotations() } }
+                )
             )
         }
         .sheet(isPresented: $isShowingContentSearch) {
@@ -1074,11 +1085,16 @@ struct ReaderView: View {
         }
         .sheet(item: $textSelection, onDismiss: runPendingSelectionAction) { context in
             SelectableTextSheet(
-                title: context.title, text: context.text, initialSelection: context.selection, fontSize: CGFloat(fontSize)
-            ) { action, selected in
-                pendingSelectionAction = (action, selected, context.paragraphIndex)
+                title: context.title, text: context.text, initialSelection: context.selection, fontSize: CGFloat(fontSize),
+                allowsAnnotations: context.paragraphIndex != nil
+            ) { action, selected, range in
+                pendingSelectionAction = (action, selected, range, context.paragraphIndex)
             }
         }
+        .sheet(item: $editingAnnotation) { annotation in
+            AnnotationEditView(annotation: annotation, onSave: { saveAnnotation($0) }, onDelete: { deleteAnnotation($0) })
+        }
+        .task(id: bookUrl) { await reloadAnnotations() }
         .sheet(isPresented: $isShowingBookDetail) {
             NavigationStack {
                 BookDetailView(source: source, bookUrl: bookUrl, fallbackName: bookTitle, fallbackAuthor: bookAuthor)
@@ -1948,7 +1964,7 @@ struct ReaderView: View {
     private func runPendingSelectionAction() {
         guard let pending = pendingSelectionAction else { return }
         pendingSelectionAction = nil
-        let (action, selected, paragraphIndex) = pending
+        let (action, selected, range, paragraphIndex) = pending
         paragraphMenuText = selected
         switch action {
         case .purify: isShowingReplaceRuleSeed = true
@@ -1958,6 +1974,10 @@ struct ReaderView: View {
         case .readAloud:
             let start = paragraphs.firstIndex { $0.contains(selected) } ?? paragraphIndex ?? 0
             beginReadAloud(startIndex: start)
+        case .annotate(let style, let color):
+            addAnnotation(range: range, style: style, color: color, openEditor: false)
+        case .note:
+            addAnnotation(range: range, style: .highlight, color: .yellow, openEditor: true)
         }
     }
 
@@ -2267,7 +2287,7 @@ struct ReaderView: View {
     /// One paragraph through `ReaderParagraphText` (highlight rules, 首行缩进, 字距, 字重,
     /// 两端对齐) -- or, for an image line, the picture at the height pagination reserved for it.
     @ViewBuilder
-    private func paragraphView(_ paragraph: String, indented: Bool) -> some View {
+    private func paragraphView(_ paragraph: String, indented: Bool, marks: [AnnotationMark] = []) -> some View {
         if let address = ChapterImage.url(in: paragraph) {
             ChapterImageView(
                 address: address,
@@ -2277,14 +2297,16 @@ struct ReaderView: View {
                 source: source, referer: chapter.url, hits: imageHits
             )
         } else {
+            // Indented paragraphs lose their own leading blanks; the 划线 runs move with the text.
+            let shown = indented ? String(paragraph.drop(while: \.isWhitespace)) : paragraph
+            let dropped = (paragraph as NSString).length - (shown as NSString).length
             ReaderParagraphText(
                 prefix: indented && paragraphIndent > 0 ? String(repeating: "　", count: paragraphIndent) : "",
-                segments: HighlightRuleApplier.segments(
-                    highlightRules, in: indented ? String(paragraph.drop(while: \.isWhitespace)) : paragraph
-                ),
+                segments: HighlightRuleApplier.segments(highlightRules, in: shown),
                 font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
                 color: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
-                lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
+                lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText,
+                marks: marks.compactMap { $0.droppingLeading(dropped) }
             )
         }
     }
@@ -2458,7 +2480,10 @@ struct ReaderView: View {
                 if resolved.isFirstPageOfChapter {
                     chapterHeading(resolved.chapterTitle)
                 }
-                pageBlock(resolved.pageIndex, layout: resolved.layout, isCurrentChapter: resolved.isCurrentChapter)
+                pageBlock(
+                    resolved.pageIndex, layout: resolved.layout, isCurrentChapter: resolved.isCurrentChapter,
+                    chapterIndex: resolved.chapterIndex
+                )
             }
             .frame(width: size.width, alignment: .topLeading)
             // A clear break between chapters (the reference app leaves the rest of the screen
@@ -2854,13 +2879,15 @@ struct ReaderView: View {
     /// page's first chunk's `paragraphIndex` against the *previous* page's last chunk catches exactly
     /// that case (verified by `ChapterPageLayoutTests`'s own mid-paragraph-split fixture).
     @ViewBuilder
-    private func pageBlock(_ index: Int, layout: ChapterPageLayout, isCurrentChapter: Bool) -> some View {
+    private func pageBlock(_ index: Int, layout: ChapterPageLayout, isCurrentChapter: Bool, chapterIndex: Int) -> some View {
         let chunks = layout.visibleChunks(forPage: index)
         let previousPageLastParagraphIndex = index > 0 ? layout.visibleChunks(forPage: index - 1).last?.paragraphIndex : nil
+        let anchored = anchoredAnnotations(chapterIndex: chapterIndex, chapterText: layout.chapterText)
         VStack(alignment: .leading, spacing: paragraphSpacing) {
             ForEach(Array(chunks.enumerated()), id: \.offset) { chunkOffset, chunk in
                 let isContinuation = chunkOffset == 0 && chunk.paragraphIndex == previousPageLastParagraphIndex
-                paragraphView(chunk.text, indented: !isContinuation)
+                let marks = AnnotationAnchor.marks(anchored, inPieceAt: chunk.startOffset, length: (chunk.text as NSString).length)
+                paragraphView(chunk.text, indented: !isContinuation, marks: marks)
                 .padding(.horizontal, 4)
                 .background(
                     isReadAloudSpeaking && chunk.paragraphIndex == readAloudCurrentParagraphIndex
@@ -2890,7 +2917,7 @@ struct ReaderView: View {
                 // actually belongs to a neighboring chapter's preview slot, so those two can't ever
                 // silently act against the wrong chapter.
                 .contextMenu {
-                    paragraphContextMenuItems(chunk, isCurrentChapter: isCurrentChapter)
+                    paragraphContextMenuItems(chunk, isCurrentChapter: isCurrentChapter, annotationIds: marks.map(\.annotationId))
                 }
             }
         }
@@ -2915,11 +2942,35 @@ struct ReaderView: View {
     /// two are hidden entirely (rather than shown and risking acting on the wrong chapter) when
     /// `isCurrentChapter` is false.
     @ViewBuilder
-    private func paragraphContextMenuItems(_ chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool) -> some View {
+    private func paragraphContextMenuItems(
+        _ chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool, annotationIds: [String] = []
+    ) -> some View {
         if let address = ChapterImage.url(in: chunk.text) {
             imageContextMenuItems(address: address, chunk: chunk, isCurrentChapter: isCurrentChapter)
         } else {
+            annotationMenuItems(ids: annotationIds)
             textContextMenuItems(chunk, isCurrentChapter: isCurrentChapter)
+        }
+    }
+
+    /// The 划线 under a long-pressed paragraph: open one to edit it or its 笔记.
+    @ViewBuilder
+    private func annotationMenuItems(ids: [String]) -> some View {
+        let marked = annotations.filter { ids.contains($0.id) }
+        if marked.count == 1, let only = marked.first {
+            Button {
+                editingAnnotation = only
+            } label: {
+                Label(only.hasNote ? "查看笔记" : "编辑划线", systemImage: "highlighter")
+            }
+        } else if !marked.isEmpty {
+            Menu {
+                ForEach(marked) { annotation in
+                    Button(String(annotation.text.prefix(18))) { editingAnnotation = annotation }
+                }
+            } label: {
+                Label("划线（\(marked.count)）", systemImage: "highlighter")
+            }
         }
     }
 
@@ -3006,6 +3057,49 @@ struct ReaderView: View {
     /// paragraph's exact character offset, independent of whichever page/paragraph is actually
     /// current -- `pageLayout` is captured here (not `currentPageIndexInChapter`) precisely because
     /// the long-pressed paragraph might not be the page's first one.
+    /// One chapter's 划线 placed in its text (see `AnnotationAnchor`).
+    private func anchoredAnnotations(chapterIndex: Int, chapterText: String) -> [AnchoredAnnotation] {
+        let inChapter = annotations.filter { $0.chapterIndex == chapterIndex }
+        guard !inChapter.isEmpty else { return [] }
+        return AnnotationAnchor.anchored(inChapter, in: chapterText)
+    }
+
+    private var currentChapterAnnotations: [AnchoredAnnotation] {
+        anchoredAnnotations(chapterIndex: chapter.index, chapterText: text)
+    }
+
+    private func reloadAnnotations() async {
+        annotations = (try? await env.annotationStore.annotations(bookKey: bookUrl)) ?? []
+    }
+
+    /// 划线 / 写笔记 from 选择文字, saved against the current chapter's text.
+    private func addAnnotation(range: NSRange, style: TextAnnotation.Style, color: AnnotationColor, openEditor: Bool) {
+        guard let selection = AnnotationAnchor.trimmedSelection(range, in: text) else { return }
+        let annotation = TextAnnotation(
+            bookKey: bookUrl, bookTitle: bookTitle, bookAuthor: bookAuthor ?? "",
+            chapterIndex: chapter.index, chapterTitle: displayTitle(at: currentIndex),
+            startOffset: selection.range.location, text: selection.text, style: style, color: color
+        )
+        annotations.append(annotation)
+        annotations.sort(by: TextAnnotation.readingOrder)
+        Task { try? await env.annotationStore.save(annotation) }
+        if openEditor { editingAnnotation = annotation }
+    }
+
+    private func saveAnnotation(_ annotation: TextAnnotation) {
+        if let index = annotations.firstIndex(where: { $0.id == annotation.id }) {
+            annotations[index] = annotation
+        } else {
+            annotations.append(annotation)
+        }
+        Task { try? await env.annotationStore.save(annotation) }
+    }
+
+    private func deleteAnnotation(_ annotation: TextAnnotation) {
+        annotations.removeAll { $0.id == annotation.id }
+        Task { try? await env.annotationStore.remove(id: annotation.id) }
+    }
+
     private func addBookmark(forParagraph chunk: ChapterPageLayout.Chunk) {
         let offset = pageLayout?.characterOffset(forParagraphIndex: chunk.paragraphIndex)
         let bookmark = Bookmark(

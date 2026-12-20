@@ -18,6 +18,8 @@ final class AppEnvironment: ObservableObject {
     let rssReadStore: RssReadStore
     /// 阅读时长 per book per day (阅读统计).
     let readingTimeStore: ReadingTimeStore
+    /// 划线 / 笔记.
+    let annotationStore: TextAnnotationStore
     let aiProviderStore: AIProviderStore
     let highlightRuleStore: HighlightRuleStore
     let tagGroupRuleStore: TagGroupRuleStore
@@ -65,6 +67,7 @@ final class AppEnvironment: ObservableObject {
         rssFavoriteStore = RssFavoriteStore(fileURL: appSupport.appendingPathComponent("rss_favorites.json"))
         rssReadStore = RssReadStore(fileURL: appSupport.appendingPathComponent("rss_read.json"))
         readingTimeStore = ReadingTimeStore(fileURL: appSupport.appendingPathComponent("reading_time.json"))
+        annotationStore = TextAnnotationStore(fileURL: appSupport.appendingPathComponent("annotations.json"))
         aiProviderStore = AIProviderStore(fileURL: appSupport.appendingPathComponent("ai_providers.json"))
         highlightRuleStore = HighlightRuleStore(fileURL: appSupport.appendingPathComponent("highlight_rules.json"))
         tagGroupRuleStore = TagGroupRuleStore(fileURL: appSupport.appendingPathComponent("tag_group_rules.json"))

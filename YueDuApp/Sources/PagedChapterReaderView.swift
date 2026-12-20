@@ -3,6 +3,7 @@ import UIKit
 import BookSourceModel
 import WebBookOrchestrator
 import RuleEngine
+import Persistence
 
 /// Where a freshly (re)paginated chapter should start -- `.last` when the reader arrived here by
 /// paging *backward* past the previous chapter's first page (continuing the reading flow, matching
@@ -69,6 +70,11 @@ struct PagedChapterReaderView: View {
     var imageReferer: String? = nil
     var imageHits: ChapterImageHitRegistry? = nil
     var onViewImage: ((String) -> Void)? = nil
+    /// This chapter's 划线, placed in `text`.
+    var annotations: [AnchoredAnnotation] = []
+    /// A paragraph's long-press menu: 选择文字 (where 划线 / 写笔记 start) and the 划线 already on it.
+    var onSelectText: ((ChapterPageLayout.Chunk) -> Void)? = nil
+    var onEditAnnotation: ((String) -> Void)? = nil
     @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
     @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
     @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
@@ -242,13 +248,44 @@ struct PagedChapterReaderView: View {
 
     @ViewBuilder
     private func textChunk(_ chunk: ChapterPageLayout.Chunk) -> some View {
+        let marks = AnnotationAnchor.marks(annotations, inPieceAt: chunk.startOffset, length: (chunk.text as NSString).length)
+        let paragraph = styledText(chunk, marks: marks)
+        if onSelectText != nil || onEditAnnotation != nil {
+            paragraph.contextMenu { textChunkMenu(chunk, marks: marks) }
+        } else {
+            paragraph
+        }
+    }
+
+    @ViewBuilder
+    private func textChunkMenu(_ chunk: ChapterPageLayout.Chunk, marks: [AnnotationMark]) -> some View {
+        if let onSelectText {
+            Button {
+                onSelectText(chunk)
+            } label: {
+                Label("选择文字", systemImage: "selection.pin.in.out")
+            }
+        }
+        if let onEditAnnotation {
+            ForEach(annotations.filter { item in marks.contains { $0.annotationId == item.annotation.id } }, id: \.annotation.id) { item in
+                Button {
+                    onEditAnnotation(item.annotation.id)
+                } label: {
+                    Label("编辑划线：" + String(item.annotation.text.prefix(12)), systemImage: "highlighter")
+                }
+            }
+        }
+    }
+
+    private func styledText(_ chunk: ChapterPageLayout.Chunk, marks: [AnnotationMark]) -> some View {
         let isSpeaking = readAloudParagraphIndex == chunk.paragraphIndex
-        ReaderParagraphText(
+        return ReaderParagraphText(
             prefix: "",
             segments: HighlightRuleApplier.segments(highlightRules, in: chunk.text),
             font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
             color: textColor, lineSpacing: lineSpacing,
-            kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
+            kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText,
+            marks: marks
         )
         .background(isSpeaking ? Color.accentColor.opacity(0.15) : Color.clear)
     }

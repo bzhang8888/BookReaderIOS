@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import BookSourceModel
 import WebBookOrchestrator
+import Persistence
 
 /// One paragraph of 正文, with highlight-rule colouring, 字距 and line spacing. SwiftUI `Text`
 /// can't justify, so with 两端对齐 on the paragraph is drawn by a UILabel (TextKit, the same engine
@@ -15,9 +16,12 @@ struct ReaderParagraphText: View {
     let lineSpacing: CGFloat
     let kerning: CGFloat
     let justified: Bool
+    /// 划线 runs (ranges relative to the text after `prefix`). Drawn by the UILabel path, which
+    /// can paint a background behind part of a line; it follows `justified` for alignment.
+    var marks: [AnnotationMark] = []
 
     var body: some View {
-        if justified {
+        if justified || !marks.isEmpty {
             JustifiedLabel(text: attributedText)
         } else {
             styledText
@@ -38,7 +42,7 @@ struct ReaderParagraphText: View {
     private var attributedText: NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
-        style.alignment = .justified
+        style.alignment = justified ? .justified : .natural
         let base: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: UIColor(color), .kern: kerning, .paragraphStyle: style,
         ]
@@ -56,6 +60,19 @@ struct ReaderParagraphText: View {
                 }
             }
             result.append(NSAttributedString(string: segment.text, attributes: attributes))
+        }
+        let prefixLength = (prefix as NSString).length
+        for mark in marks {
+            let location = prefixLength + mark.range.location
+            guard location < result.length else { continue }
+            let range = NSRange(location: location, length: min(mark.range.length, result.length - location))
+            switch mark.style {
+            case .highlight:
+                result.addAttribute(.backgroundColor, value: mark.color.uiColor.withAlphaComponent(0.32), range: range)
+            case .underline:
+                result.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: range)
+                result.addAttribute(.underlineColor, value: mark.color.uiColor, range: range)
+            }
         }
         return result
     }

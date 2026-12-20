@@ -27,6 +27,18 @@ final class ChapterPageLayoutTests: XCTestCase {
         XCTAssertEqual(page0Chunks[1].text, "ABCDE")
     }
 
+    func testChunksKnowWhereTheyStartInTheChapter() {
+        let layout = makeMidParagraphSplitLayout()
+        XCTAssertEqual(layout.chunks(forPage: 0).map(\.startOffset), [0, 12])
+        XCTAssertEqual(layout.chunks(forPage: 1).map(\.startOffset), [17, 23])
+        XCTAssertEqual(layout.visibleChunks(forPage: 1).map(\.startOffset), [17, 23])
+        XCTAssertEqual(layout.chapterText, "Hello world\nABCDEFGHIJ\nLast paragraph")
+        let text = layout.chapterText as NSString
+        for chunk in layout.chunks(forPage: 1) {
+            XCTAssertEqual(text.substring(with: NSRange(location: chunk.startOffset, length: (chunk.text as NSString).length)), chunk.text)
+        }
+    }
+
     func testChunksOnNextPageContinuesThePartialParagraph() {
         let layout = makeMidParagraphSplitLayout()
         let page1Chunks = layout.chunks(forPage: 1)

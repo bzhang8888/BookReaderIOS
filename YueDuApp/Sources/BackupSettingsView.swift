@@ -39,6 +39,7 @@ struct BackupSettingsView: View {
     /// Someone who changed their backup choices before 阅读时长记录 existed has a saved list without
     /// it; it's switched on for them once, like it is for everyone else.
     @AppStorage("backup.readingTimeOffered") private var readingTimeOffered = false
+    @AppStorage("backup.offeredCategories") private var offeredCategoriesRaw = ""
 
     private var enabledCategories: Set<BackupCategory> {
         Set(enabledCategoriesRaw.split(separator: ",").compactMap { BackupCategory(rawValue: String($0)) })
@@ -124,11 +125,20 @@ struct BackupSettingsView: View {
         .fileImporter(isPresented: $isShowingLocalImporter, allowedContentTypes: [.json]) { result in
             Task { await importFromLocalFile(result) }
         }
-        .onAppear {
-            guard !readingTimeOffered else { return }
-            readingTimeOffered = true
-            setCategory(.readingTime, enabled: true)
+        .onAppear { offerLaterCategories() }
+    }
+
+    /// Categories added after someone may already have saved their choices start out switched on
+    /// for them too -- once each, so turning one off afterwards sticks.
+    private func offerLaterCategories() {
+        var offered = Set(offeredCategoriesRaw.split(separator: ",").map(String.init))
+        if readingTimeOffered { offered.insert(BackupCategory.readingTime.rawValue) }
+        for category in [BackupCategory.readingTime, .annotations] where !offered.contains(category.rawValue) {
+            setCategory(category, enabled: true)
+            offered.insert(category.rawValue)
         }
+        readingTimeOffered = true
+        offeredCategoriesRaw = offered.sorted().joined(separator: ",")
     }
 
     private func setCategory(_ category: BackupCategory, enabled: Bool) {
@@ -248,6 +258,11 @@ struct BackupSettingsView: View {
                 let items = try await env.readingTimeStore.all()
                 try await client.upload(path: BackupCategory.readingTime.fileName, content: try jsonString(items, encoder))
                 summary.append("阅读时长 \(items.count) 条")
+            }
+            if categories.contains(.annotations) {
+                let items = try await env.annotationStore.all()
+                try await client.upload(path: BackupCategory.annotations.fileName, content: try jsonString(items, encoder))
+                summary.append("划线 \(items.count) 条")
             }
 
             statusMessage = "备份完成：" + summary.joined(separator: "，")
@@ -470,6 +485,17 @@ struct BackupSettingsView: View {
                 ))
             }
 
+            if categories.contains(.annotations),
+               let text = try? await client.download(path: BackupCategory.annotations.fileName),
+               let items = try? decoder.decode([TextAnnotation].self, from: Data(text.utf8)) {
+                plan.annotations = items
+                let localIds = Set(try await env.annotationStore.all().map(\.id))
+                previews.append(RestoreCategoryPreview(
+                    category: .annotations, remoteCount: items.count,
+                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
+                ))
+            }
+
             plan.previews = previews
             pendingRestore = plan
         } catch {
@@ -507,6 +533,7 @@ struct BackupSettingsView: View {
             if categories.contains(.shelfGroups) { bundle.shelfGroups = try await env.shelfGroupStore.all() }
             if categories.contains(.rssFavorites) { bundle.rssFavorites = try await env.rssFavoriteStore.all() }
             if categories.contains(.readingTime) { bundle.readingTime = try await env.readingTimeStore.all() }
+            if categories.contains(.annotations) { bundle.annotations = try await env.annotationStore.all() }
 
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -692,6 +719,15 @@ struct BackupSettingsView: View {
                 ))
             }
 
+            if let items = bundle.annotations {
+                plan.annotations = items
+                let localIds = Set(try await env.annotationStore.all().map(\.id))
+                previews.append(RestoreCategoryPreview(
+                    category: .annotations, remoteCount: items.count,
+                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
+                ))
+            }
+
             plan.previews = previews
             pendingRestore = plan
         } catch {
@@ -796,6 +832,11 @@ struct BackupSettingsView: View {
                 try await env.readingTimeStore.merge(items)
                 summary.append("阅读时长 \(items.count) 条")
             }
+            if let items = plan.annotations {
+                // New ones are added; ones already here keep whichever was edited last.
+                try await env.annotationStore.merge(items)
+                summary.append("划线 \(items.count) 条")
+            }
 
             statusMessage = "恢复完成：" + summary.joined(separator: "，")
         } catch {
@@ -835,6 +876,7 @@ private struct LocalBackupBundle: Codable {
     var rssFavorites: [RssFavoriteArticle]?
     var coverGalleryGroups: CoverGalleryGroupStore.Backup?
     var readingTime: [ReadingTimeEntry]?
+    var annotations: [TextAnnotation]?
 }
 
 private struct RestorePlan: Identifiable {
@@ -857,6 +899,7 @@ private struct RestorePlan: Identifiable {
     var rssFavorites: [RssFavoriteArticle]?
     var coverGalleryGroups: CoverGalleryGroupStore.Backup?
     var readingTime: [ReadingTimeEntry]?
+    var annotations: [TextAnnotation]?
     var previews: [RestoreCategoryPreview] = []
 }
 

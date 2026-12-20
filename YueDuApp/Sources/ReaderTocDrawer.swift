@@ -59,6 +59,8 @@ struct ReaderTocDrawerView: View {
     /// Runs the caller's title-scoped purification rules over every chapter title at once (see
     /// `ReplaceRuleApplier.applyToTitles`); nil hides the "标题使用净化规则" toggle.
     var purifyTitles: (([String]) async -> [String])? = nil
+    /// The 标注 tab's book; nil hides the tab.
+    var annotationSource: AnnotationTabSource? = nil
 
     @State private var selectedTab: Tab = .toc
     @State private var bookmarks: [Bookmark] = []
@@ -76,12 +78,16 @@ struct ReaderTocDrawerView: View {
     @State private var collapsedVolumes: Set<Int> = []
     @State private var bookmarkKeyword = ""
     @State private var bookmarkExportURL: URL?
+    @State private var annotations: [TextAnnotation] = []
+    @State private var annotationKeyword = ""
+    @State private var annotationExportURL: URL?
+    @State private var editingAnnotation: TextAnnotation?
     @State private var purifiedTitles: [String]?
     @AppStorage(TocDisplaySettings.showWordCountKey) private var showWordCount = true
     @AppStorage(TocDisplaySettings.useReplaceForTitleKey) private var useReplaceForTitle = false
 
     private enum Tab: String, CaseIterable, Identifiable {
-        case toc, bookmark, search, purify
+        case toc, bookmark, annotation, search, purify
 
         var id: String { rawValue }
 
@@ -89,6 +95,7 @@ struct ReaderTocDrawerView: View {
             switch self {
             case .toc: return "目录"
             case .bookmark: return "书签"
+            case .annotation: return "标注"
             case .search: return "全文搜索"
             case .purify: return "净化规则"
             }
@@ -125,6 +132,9 @@ struct ReaderTocDrawerView: View {
             async let loadedBookmarks = bookmarkStore.bookmarks(bookIdentifier: bookIdentifier)
             async let loadedChapters = loadChaptersForSearch()
             bookmarks = (try? await loadedBookmarks) ?? []
+            if let annotationSource {
+                annotations = (try? await annotationSource.store.annotations(bookKey: annotationSource.bookKey)) ?? []
+            }
             searchableChapters = await loadedChapters
             isLoadingSearchChapters = false
             searchResults = ChapterContentSearch.search(chapters: searchableChapters, keyword: searchKeyword, isRegex: isRegexSearch)
@@ -179,7 +189,7 @@ struct ReaderTocDrawerView: View {
 
     private var tabBar: some View {
         HStack(spacing: 0) {
-            ForEach(Tab.allCases) { tab in
+            ForEach(Tab.allCases.filter { $0 != .annotation || annotationSource != nil }) { tab in
                 Button {
                     selectedTab = tab
                 } label: {
@@ -204,6 +214,7 @@ struct ReaderTocDrawerView: View {
         switch selectedTab {
         case .toc: tocList
         case .bookmark: bookmarkList
+        case .annotation: annotationList
         case .search: searchTab
         case .purify: purifyTab
         }
@@ -422,6 +433,104 @@ struct ReaderTocDrawerView: View {
                 ShareSheet(items: [bookmarkExportURL])
             }
         }
+    }
+
+    private var filteredAnnotations: [TextAnnotation] {
+        annotations.filter { $0.matches(keyword: annotationKeyword) }
+    }
+
+    /// 标注 tab (Legado / Readest): this book's 划线 and 笔记 in reading order -- tap one to jump
+    /// there, swipe to edit or delete, export them all as Markdown.
+    private var annotationList: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索划线和笔记", text: $annotationKeyword)
+                    .textFieldStyle(.plain)
+                Button {
+                    exportAnnotations()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .disabled(annotations.isEmpty)
+                .accessibilityLabel("导出划线和笔记")
+            }
+            .padding(8)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            .padding([.horizontal, .top], 8)
+
+            if annotations.isEmpty {
+                ContentUnavailableView(
+                    "还没有划线", systemImage: "highlighter",
+                    description: Text("长按段落选「选择文字」，选中后点「划线」或「写笔记」")
+                )
+            } else if filteredAnnotations.isEmpty {
+                ContentUnavailableView.search(text: annotationKeyword)
+            } else {
+                List(filteredAnnotations) { annotation in
+                    Button {
+                        onSelectChapter(annotation.chapterIndex, annotation.startOffset)
+                        isPresented = false
+                    } label: {
+                        AnnotationRow(annotation: annotation)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            deleteAnnotation(annotation)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                        Button {
+                            editingAnnotation = annotation
+                        } label: {
+                            Label("编辑", systemImage: "square.and.pencil")
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .sheet(item: $editingAnnotation) { annotation in
+            AnnotationEditView(annotation: annotation, onSave: { saveAnnotation($0) }, onDelete: { deleteAnnotation($0) })
+        }
+        .sheet(isPresented: Binding(get: { annotationExportURL != nil }, set: { if !$0 { annotationExportURL = nil } })) {
+            if let annotationExportURL {
+                ShareSheet(items: [annotationExportURL])
+            }
+        }
+    }
+
+    private func saveAnnotation(_ annotation: TextAnnotation) {
+        guard let annotationSource else { return }
+        if let index = annotations.firstIndex(where: { $0.id == annotation.id }) {
+            annotations[index] = annotation
+        }
+        Task {
+            try? await annotationSource.store.save(annotation)
+            annotationSource.onChange()
+        }
+    }
+
+    private func deleteAnnotation(_ annotation: TextAnnotation) {
+        guard let annotationSource else { return }
+        annotations.removeAll { $0.id == annotation.id }
+        Task {
+            try? await annotationSource.store.remove(id: annotation.id)
+            annotationSource.onChange()
+        }
+    }
+
+    private func exportAnnotations() {
+        guard let annotationSource else { return }
+        let name = annotationSource.bookTitle.isEmpty ? "划线" : annotationSource.bookTitle
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(TxtExporter.sanitizedFileName(name) + "-划线笔记.md")
+        let markdown = AnnotationExporter.markdown(
+            bookTitle: annotationSource.bookTitle, author: annotationSource.bookAuthor, annotations
+        )
+        guard (try? markdown.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        annotationExportURL = url
     }
 
     private func exportBookmarks() {
