@@ -219,6 +219,8 @@ enum ReaderSettingsKey {
     /// JSON-encoded `ReaderTapZoneGrid` -- a struct rather than 9 primitive keys since `@AppStorage`
     /// properties can't be declared dynamically in a loop.
     static let tapZoneGrid = "reader.tapZoneGrid"
+    /// The 翻页 modes' own grid (default: sides turn pages) -- see `ReaderTapZoneGrid.pagedStandard`.
+    static let tapZoneGridPaged = "reader.tapZoneGridPaged"
     /// Off by default -- matches Legado's own `volumeKeyPage` being opt-in, since hijacking the
     /// hardware volume buttons is surprising behavior if the user didn't ask for it.
     static let volumeKeyPage = "reader.volumeKeyPage"

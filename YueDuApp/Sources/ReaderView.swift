@@ -132,6 +132,7 @@ struct ReaderView: View {
     @AppStorage(ReaderSettingsKey.chineseConversion) private var chineseConversion: ChineseConversionMode = .off
     @AppStorage(ReaderSettingsKey.autoScrollInterval) private var autoScrollInterval: Double = 3.0
     @AppStorage(ReaderSettingsKey.tapZoneGrid) private var tapZoneGridRaw: String = ReaderTapZoneGrid.standardEncoded
+    @AppStorage(ReaderSettingsKey.tapZoneGridPaged) private var pagedTapZoneGridRaw: String = ReaderTapZoneGrid.pagedStandardEncoded
     @AppStorage(ReaderSettingsKey.volumeKeyPage) private var volumeKeyPageEnabled: Bool = false
     @State private var volumeButtonController = VolumeButtonPageTurnController()
     @AppStorage(ReaderSettingsKey.eyeCareEnabled) private var eyeCareEnabled: Bool = false
@@ -492,7 +493,8 @@ struct ReaderView: View {
                     },
                     onRequestNextChapter: { goTo(currentIndex + 1) },
                     onPageChanged: { current, total in pagedPageProgress = (current, total) },
-                    onFirstParagraphChanged: { pagedFirstParagraphIndex = $0 }
+                    onFirstParagraphChanged: { pagedFirstParagraphIndex = $0 },
+                    resolveTap: { resolvePagedTap(at: $0) }
                 )
             } else {
                 scrollModeBody()
@@ -938,7 +940,7 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $isShowingTapZoneConfig) {
             NavigationStack {
-                TapZoneConfigView()
+                TapZoneConfigView(initialMode: pageTurnStyle.isPaginated ? .paged : .scroll)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("完成") { isShowingTapZoneConfig = false }
@@ -1691,6 +1693,21 @@ struct ReaderView: View {
         let col = min(2, max(0, Int(location.x / (screenSize.width / 3))))
         let row = min(2, max(0, Int(location.y / (screenSize.height / 3))))
         perform(ReaderTapZoneGrid.decode(tapZoneGridRaw).action(row: row, col: col))
+    }
+
+    /// 翻页 modes' tap zones: page turns are handed back to the paged view (it owns the page and
+    /// its animation), everything else is done here.
+    private func resolvePagedTap(at location: CGPoint) -> PagedTapResult {
+        let screen = UIScreen.main.bounds.size
+        let zone = ReaderTapZoneGrid.zone(x: location.x, y: location.y, width: screen.width, height: screen.height)
+        let action = ReaderTapZoneGrid.decode(pagedTapZoneGridRaw, fallback: .pagedStandard).action(row: zone.row, col: zone.col)
+        switch action {
+        case .nextPage: return .nextPage
+        case .previousPage: return .previousPage
+        default:
+            perform(action)
+            return .handled
+        }
     }
 
     private func perform(_ action: ReaderTapZoneAction) {

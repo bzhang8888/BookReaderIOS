@@ -193,23 +193,10 @@ struct ReaderMoreSettingsSheet: View {
                     Toggle("阅读时屏幕常亮", isOn: $keepScreenOn)
                     Toggle("退出时提示放入书架", isOn: $promptAddToShelfOnExit)
                     Toggle("音量键翻页", isOn: $volumeKeyPageEnabled)
-                    if pageTurnStyle.isPaginated {
-                        // Previously this row just vanished with no explanation once the user
-                        // switched to a paginated style -- `ReaderTapZoneGrid` only ever governed
-                        // `.scroll` mode's 3x3 zones (the 4 paginated styles use their own fixed L/M/R
-                        // zones), so a configured grid silently stopped applying with nothing telling
-                        // the user why the row was gone. A disabled, explained row is more honest
-                        // than pretending the setting doesn't exist.
-                        HStack {
-                            Text("点击区域设置")
-                            Spacer()
-                            Text("仅滚动模式可用").font(.caption).foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(.secondary)
-                    } else {
-                        NavigationLink("点击区域设置") {
-                            TapZoneConfigView()
-                        }
+                    // Scroll mode and the 翻页 modes each have their own grid; the screen opens on the
+                    // one for the current mode.
+                    NavigationLink("点击区域设置") {
+                        TapZoneConfigView(initialMode: pageTurnStyle.isPaginated ? .paged : .scroll)
                     }
                     VStack(alignment: .leading) {
                         Text("触控灵敏度: \(Int(touchSlop))")

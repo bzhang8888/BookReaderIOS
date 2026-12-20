@@ -60,6 +60,9 @@ struct PagedChapterReaderView: View {
     let onPageChanged: (Int, Int) -> Void
     /// The first paragraph on the page now showing -- lets the reader start 听书 from here.
     var onFirstParagraphChanged: (Int) -> Void = { _ in }
+    /// The reader's configurable 3×3 tap zones (screen coordinates in, what to do out); `nil` keeps
+    /// the fixed left / middle / right layout.
+    var resolveTap: ((CGPoint) -> PagedTapResult)? = nil
 
     @State private var layout: ChapterPageLayout?
     @State private var currentPageIndex: Int = 0
@@ -97,7 +100,8 @@ struct PagedChapterReaderView: View {
                             pageBuilder: { index in AnyView(pageContent(index, layout: layout)) },
                             onTapMiddle: onTapMiddle,
                             onRequestPreviousChapter: onRequestPreviousChapter,
-                            onRequestNextChapter: onRequestNextChapter
+                            onRequestNextChapter: onRequestNextChapter,
+                            resolveTap: resolveTap
                         )
                     } else {
                         tapPager(layout: layout, size: contentSize)
@@ -228,15 +232,26 @@ struct PagedChapterReaderView: View {
         // for these 3 styles in this first pass (see this type's doc comment); only a completed,
         // slop-bounded tap turns a page or toggles chrome.
         .gesture(
-            DragGesture(minimumDistance: 0)
+            // Screen coordinates, so the tap-zone grid lines up with the whole screen like it does
+            // in scroll mode.
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onEnded { value in
                     guard hypot(value.translation.width, value.translation.height) <= touchSlop else { return }
-                    handleTap(at: value.location, width: size.width, layout: layout)
+                    handleTap(at: value.location, layout: layout)
                 }
         )
     }
 
-    private func handleTap(at location: CGPoint, width: CGFloat, layout: ChapterPageLayout) {
+    private func handleTap(at location: CGPoint, layout: ChapterPageLayout) {
+        if let resolveTap {
+            switch resolveTap(location) {
+            case .previousPage: beginTransition(direction: -1, layout: layout)
+            case .nextPage: beginTransition(direction: 1, layout: layout)
+            case .handled: break
+            }
+            return
+        }
+        let width = UIScreen.main.bounds.width
         if location.x < width * 0.3 {
             beginTransition(direction: -1, layout: layout)
         } else if location.x > width * 0.7 {
@@ -291,4 +306,11 @@ private struct PageTransitionState: Equatable {
     let fromPage: Int
     let toPage: Int
     let direction: Int
+}
+
+/// What a tap in a 翻页 mode should do, as decided by the reader's tap-zone grid.
+enum PagedTapResult {
+    case previousPage, nextPage
+    /// The reader already did it (menu, 目录, 书签, ...).
+    case handled
 }
