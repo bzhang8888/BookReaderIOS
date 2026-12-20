@@ -8,14 +8,17 @@ public struct RssArticle: Equatable, Sendable, Identifiable {
     public var link: String
     public var pubDate: String?
     public var summary: String?
+    /// Thumbnail (rule-based sources' `ruleImage`).
+    public var image: String?
 
     public var id: String { link }
 
-    public init(title: String, link: String, pubDate: String? = nil, summary: String? = nil) {
+    public init(title: String, link: String, pubDate: String? = nil, summary: String? = nil, image: String? = nil) {
         self.title = title
         self.link = link
         self.pubDate = pubDate
         self.summary = summary
+        self.image = image
     }
 }
 

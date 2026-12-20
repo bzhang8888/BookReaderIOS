@@ -15,3 +15,18 @@ struct WebArticleView: UIViewRepresentable {
         webView.load(URLRequest(url: url))
     }
 }
+
+/// Shows a ready-made HTML page (a rule-extracted RSS article), relative links resolved against
+/// the article's own address.
+struct WebArticleHTMLView: UIViewRepresentable {
+    let html: String
+    let baseURL: URL?
+
+    func makeUIView(context: Context) -> WKWebView {
+        let view = WKWebView()
+        view.loadHTMLString(html, baseURL: baseURL)
+        return view
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {}
+}

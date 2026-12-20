@@ -17,13 +17,31 @@ struct RssArticleListView: View {
     @State private var favoritedLinks: Set<String> = []
     @State private var readLinks: Set<String> = []
     @State private var isShowingLogin = false
+    /// Rule-based sources (`RssRuleService`): the next list page, when the source has one.
+    @State private var nextPageURL: String?
+    @State private var isLoadingMore = false
 
     var body: some View {
         VStack(spacing: 0) {
             categoryChipsRow
-            List(articles) { article in
-                articleRow(article)
+            List {
+                ForEach(articles) { article in
+                    articleRow(article)
+                }
+                if nextPageURL != nil {
+                    HStack {
+                        Spacer()
+                        if isLoadingMore {
+                            ProgressView()
+                        } else {
+                            Button("加载更多") { Task { await loadMore() } }
+                        }
+                        Spacer()
+                    }
+                    .onAppear { Task { await loadMore() } }
+                }
             }
+            .listStyle(.plain)
         }
         .overlay { articleListOverlay }
         .navigationTitle(source.sourceName)
@@ -81,16 +99,33 @@ struct RssArticleListView: View {
         let isRead = readLinks.contains(article.link)
         HStack(alignment: .top, spacing: 8) {
             NavigationLink {
-                RssArticleReaderView(article: article)
+                RssArticleReaderView(article: article, source: source)
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(article.title)
-                        .font(.headline)
-                        .fontWeight(isRead ? .regular : .bold)
-                        .foregroundStyle(isRead ? .secondary : .primary)
-                        .lineLimit(2)
-                    if let pubDate = article.pubDate, !pubDate.isEmpty {
-                        Text(pubDate).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(article.title)
+                            .font(.headline)
+                            .fontWeight(isRead ? .regular : .bold)
+                            .foregroundStyle(isRead ? .secondary : .primary)
+                            .lineLimit(2)
+                        if let summary = article.summary, !summary.isEmpty, source.usesRules {
+                            Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        if let pubDate = article.pubDate, !pubDate.isEmpty {
+                            Text(pubDate).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if let image = article.image, let url = URL(string: image) {
+                        AsyncImage(url: url) { phase in
+                            if let picture = phase.image {
+                                picture.resizable().aspectRatio(contentMode: .fill)
+                            } else {
+                                Color.secondary.opacity(0.1)
+                            }
+                        }
+                        .frame(width: 72, height: 54)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
                 }
             }
@@ -157,11 +192,35 @@ struct RssArticleListView: View {
         isLoading = true
         errorMessage = nil
         do {
-            articles = try await RssFeedService.fetchArticles(source: source, url: selectedKind?.url, httpClient: env.httpClient)
+            if source.usesRules {
+                let page = try await RssRuleService.fetchArticles(source: source, url: selectedKind?.url, httpClient: env.httpClient)
+                articles = page.articles
+                nextPageURL = page.nextPageURL
+            } else {
+                articles = try await RssFeedService.fetchArticles(source: source, url: selectedKind?.url, httpClient: env.httpClient)
+                nextPageURL = nil
+            }
         } catch {
             errorMessage = "\(error)"
         }
         isLoading = false
+    }
+
+    private func loadMore() async {
+        guard let next = nextPageURL, !isLoadingMore else { return }
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        guard let page = try? await RssRuleService.fetchNextPage(
+            source: source, listURL: selectedKind?.url, nextPageURL: next, httpClient: env.httpClient
+        ) else {
+            nextPageURL = nil
+            return
+        }
+        let known = Set(articles.map(\.link))
+        let fresh = page.articles.filter { !known.contains($0.link) }
+        articles += fresh
+        // Stop when a "next page" brings nothing new (some sites loop back to page 1).
+        nextPageURL = fresh.isEmpty ? nil : page.nextPageURL
     }
 
     private func toggleFavorite(_ article: RssArticle) async {
@@ -180,12 +239,28 @@ struct RssArticleListView: View {
 
 struct RssArticleReaderView: View {
     let article: RssArticle
+    /// The 订阅源 the article came from -- with a `ruleContent` its body is extracted by rule and
+    /// shown on its own (no site chrome); otherwise the article page itself is shown.
+    var source: RssSource?
 
     @EnvironmentObject private var env: AppEnvironment
+    @State private var extractedHTML: String?
+    @State private var isExtracting = false
+    @State private var extractionFailed = false
+
+    private var usesContentRule: Bool {
+        !(source?.ruleContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         Group {
-            if let url = URL(string: article.link) {
+            if usesContentRule && !extractionFailed {
+                if let extractedHTML {
+                    WebArticleHTMLView(html: RssArticleHTML.page(title: article.title, body: extractedHTML), baseURL: URL(string: article.link))
+                } else {
+                    ProgressView("正在加载正文…")
+                }
+            } else if let url = URL(string: article.link) {
                 WebArticleView(url: url)
             } else {
                 ContentUnavailableView("链接无效", systemImage: "link.badge.plus")
@@ -193,6 +268,46 @@ struct RssArticleReaderView: View {
         }
         .navigationTitle(article.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task { try? await env.rssReadStore.markRead(article.link) }
+        .toolbar {
+            if let url = URL(string: article.link) {
+                ToolbarItem(placement: .primaryAction) {
+                    Link(destination: url) { Image(systemName: "safari") }
+                }
+            }
+        }
+        .task {
+            try? await env.rssReadStore.markRead(article.link)
+            guard usesContentRule, let source, extractedHTML == nil else { return }
+            do {
+                if let html = try await RssRuleService.fetchContent(source: source, link: article.link, httpClient: env.httpClient),
+                   !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    extractedHTML = html
+                } else {
+                    extractionFailed = true
+                }
+            } catch {
+                extractionFailed = true
+            }
+        }
+    }
+}
+
+/// A readable page around a rule-extracted article body.
+enum RssArticleHTML {
+    static func page(title: String, body: String) -> String {
+        let safeTitle = title
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+        return """
+        <!doctype html><html><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+        :root { color-scheme: light dark; }
+        body { font: -apple-system-body; line-height: 1.7; margin: 16px 18px 40px; word-wrap: break-word; }
+        h1 { font-size: 1.3em; line-height: 1.4; }
+        img, video { max-width: 100%; height: auto; }
+        pre, code { white-space: pre-wrap; }
+        </style></head><body><h1>\(safeTitle)</h1>\(body)</body></html>
+        """
     }
 }

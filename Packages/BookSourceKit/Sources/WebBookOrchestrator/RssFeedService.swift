@@ -7,6 +7,9 @@ public enum RssFeedService {
     /// `ExploreKindParser.parse(source.sortUrl ?? "")`) to fetch that category's feed instead of the
     /// source's own single default feed.
     public static func fetchArticles(source: RssSource, url: String? = nil, httpClient: HTTPClient) async throws -> [RssArticle] {
+        if source.usesRules {
+            return try await RssRuleService.fetchArticles(source: source, url: url, httpClient: httpClient).articles
+        }
         let response = try await httpClient.fetch(HTTPRequest(url: url ?? source.sourceUrl))
         return try RssFeedParser.parse(Data(response.body.utf8))
     }

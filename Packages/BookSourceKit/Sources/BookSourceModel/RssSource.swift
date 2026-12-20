@@ -1,12 +1,10 @@
 import Foundation
 
-/// A subscribed RSS/Atom feed. Much simpler than `BookSource` -- no scraping rules, since a real
-/// feed URL is self-describing XML that `RssFeedParser` parses directly. Real gap found comparing
-/// against Legado's own `RssSource`: that model also carries a scraping rule set
-/// (`ruleArticles`/`ruleTitle`/...) this app deliberately doesn't implement (see this project's own
-/// scope notes -- a real XML parser handles standard RSS/Atom without needing per-source scraping
-/// rules at all, and building a second HTML-scraping rule engine just for RSS is out of scope), but
-/// `sortUrl`/`loginUrl` are pure data-model gaps with no rule-engine dependency, so those are added.
+/// A subscribed feed. Either a plain RSS/Atom URL (parsed directly by `RssFeedParser`), or -- like
+/// Legado's own `RssSource` -- a web page plus scraping rules (`ruleArticles` for the list,
+/// `ruleTitle`/`ruleLink`/... per article, `ruleContent` for the article body), evaluated by the
+/// same rule engine book sources use (`RssRuleService`). Field names match Legado's JSON, so
+/// imported Legado 订阅源 keep their rules.
 public struct RssSource: Codable, Equatable, Identifiable, Sendable {
     public var sourceUrl: String
     public var sourceName: String
@@ -22,7 +20,32 @@ public struct RssSource: Codable, Equatable, Identifiable, Sendable {
     /// rather than duplicating that whole mechanism for RSS sources. `nil` means no login gate.
     public var loginUrl: String?
 
+    // Legado rule fields (all optional; a source without `ruleArticles` is a plain feed).
+    public var sourceIcon: String?
+    public var sourceComment: String?
+    public var header: String?
+    public var jsLib: String?
+    /// List rule for the article list page; a leading "-" reverses the list.
+    public var ruleArticles: String?
+    /// Next list page: a rule giving its URL, or "PAGE" when the list URL has `{{page}}`.
+    public var ruleNextPage: String?
+    public var ruleTitle: String?
+    public var rulePubDate: String?
+    public var ruleDescription: String?
+    public var ruleImage: String?
+    public var ruleLink: String?
+    /// Rule for the article body on the article page; empty means "show the page itself".
+    public var ruleContent: String?
+    /// The source is one page (e.g. a site), opened directly instead of listing articles.
+    public var singleUrl: Bool?
+    public var customOrder: Int?
+
     public var id: String { sourceUrl }
+
+    /// Whether articles come from scraping rules rather than an RSS/Atom feed.
+    public var usesRules: Bool {
+        !(ruleArticles ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     public init(
         sourceUrl: String, sourceName: String, sourceGroup: String? = nil, enabled: Bool = true,
