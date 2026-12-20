@@ -35,6 +35,8 @@ struct BackupSettingsView: View {
     @State private var isShowingLocalExportSheet = false
     @State private var localExportURL: URL?
     @State private var isShowingLocalImporter = false
+    /// The one file picker either restores a 拾光 backup (.json) or imports an Android 「阅读」 one (.zip).
+    @State private var isPickingLegadoBackup = false
     /// Someone who changed their backup choices before 阅读时长记录 existed has a saved list without
     /// it; it's switched on for them once, like it is for everyone else.
     @AppStorage("backup.readingTimeOffered") private var readingTimeOffered = false
@@ -126,12 +128,31 @@ struct BackupSettingsView: View {
             Section {
                 Button("导出到文件") { Task { await exportToLocalFile() } }
                     .disabled(isWorking || enabledCategories.isEmpty)
-                Button("从文件恢复") { isShowingLocalImporter = true }
+                Button("从文件恢复") {
+                    isPickingLegadoBackup = false
+                    isShowingLocalImporter = true
+                }
                     .disabled(isWorking || enabledCategories.isEmpty)
             } header: {
                 Text("本地文件备份")
             } footer: {
                 Text("不需要 WebDAV 账号：导出成一个 JSON 文件，可以存到\u{201C}文件\u{201D} App、发送给自己，或者用其他方式转移到新设备上再导入。同样先预览再确认写入。")
+            }
+
+            Section {
+                Button("选择备份 ZIP 文件") {
+                    isPickingLegadoBackup = true
+                    isShowingLocalImporter = true
+                }
+                .disabled(isWorking)
+                NavigationLink("从 WebDAV 选择备份包") {
+                    LegadoWebDAVBackupList { data in Task { await importLegadoBackup(data) } }
+                }
+                .disabled(isWorking || baseURL.isEmpty)
+            } header: {
+                Text("从安卓「阅读」迁移")
+            } footer: {
+                Text("导入安卓「阅读」（Legado）备份出来的 backup*.zip：书架（带阅读进度和分组）、书签、书源、净化规则、订阅源、TXT 分章规则、词典规则、朗读引擎和阅读时长。同样先预览再确认写入；安卓上的本地书文件不在备份里，需要另外导入。")
             }
 
             if isWorking {
@@ -167,8 +188,12 @@ struct BackupSettingsView: View {
                 ShareSheet(items: [localExportURL])
             }
         }
-        .fileImporter(isPresented: $isShowingLocalImporter, allowedContentTypes: [.json]) { result in
-            Task { await importFromLocalFile(result) }
+        .fileImporter(isPresented: $isShowingLocalImporter, allowedContentTypes: isPickingLegadoBackup ? [.zip] : [.json]) { result in
+            if isPickingLegadoBackup {
+                Task { await importLegadoBackupFile(result) }
+            } else {
+                Task { await importFromLocalFile(result) }
+            }
         }
         .onAppear { offerLaterCategories() }
     }
@@ -189,6 +214,64 @@ struct BackupSettingsView: View {
     private var lastAutoBackupText: String {
         guard lastAutoBackup > 0 else { return "还没有备份过。" }
         return "上次备份：" + Date(timeIntervalSince1970: lastAutoBackup).formatted(date: .abbreviated, time: .shortened) + "。"
+    }
+
+    private func importLegadoBackupFile(_ result: Result<URL, Error>) async {
+        do {
+            let url = try result.get()
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            await importLegadoBackup(data)
+        } catch {
+            statusMessage = "读取备份包失败: " + FriendlyError.message(for: error)
+        }
+    }
+
+    /// An Android 「阅读」 backup → the same preview-then-confirm restore as a 拾光 backup.
+    private func importLegadoBackup(_ data: Data) async {
+        isWorking = true
+        statusMessage = nil
+        let contents: LegadoBackupContents
+        do {
+            contents = try await Task.detached(priority: .userInitiated) { try LegadoBackupImporter.read(data) }.value
+        } catch LegadoBackupImporter.ImportError.notALegadoBackup {
+            statusMessage = "这不是安卓「阅读」的备份包（里面没有 bookshelf.json、bookSource.json 等文件）"
+            isWorking = false
+            return
+        } catch {
+            statusMessage = "读取备份包失败: " + FriendlyError.message(for: error)
+            isWorking = false
+            return
+        }
+        guard !contents.isEmpty else {
+            statusMessage = "备份包里没有可以导入的内容"
+            isWorking = false
+            return
+        }
+        var bundle = LocalBackupBundle()
+        func list<T>(_ items: [T]) -> [T]? { items.isEmpty ? nil : items }
+        bundle.bookSources = list(contents.bookSources)
+        bundle.shelf = list(contents.shelf)
+        bundle.shelfGroups = list(contents.shelfGroups)
+        bundle.bookmarks = list(contents.bookmarks)
+        bundle.replaceRules = list(contents.replaceRules)
+        bundle.rssSources = list(contents.rssSources)
+        bundle.txtSplitRules = list(contents.txtSplitRules)
+        bundle.dictRules = list(contents.dictRules)
+        bundle.httpTTSEngines = list(contents.httpTTSEngines)
+        bundle.readingTime = list(contents.readingTime)
+        isWorking = false
+        do {
+            await previewBackup(try bundle.encoded())
+        } catch {
+            statusMessage = "读取备份包失败: " + FriendlyError.message(for: error)
+            return
+        }
+        var notes: [String] = []
+        if contents.skippedLocalBooks > 0 { notes.append("\(contents.skippedLocalBooks) 本本地书的文件不在备份里，没有导入") }
+        if contents.skippedBookmarks > 0 { notes.append("\(contents.skippedBookmarks) 个书签对应的书不在书架上，没有导入") }
+        if !notes.isEmpty { statusMessage = notes.joined(separator: "；") }
     }
 
     private func makeHistoryBackup() async {
