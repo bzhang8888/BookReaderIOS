@@ -46,6 +46,9 @@ struct LocalReaderView: View {
 
     @AppStorage(ReaderSettingsKey.fontSize) private var fontSize: Double = 18
     @AppStorage(ReaderSettingsKey.fontName) private var fontName: String = ""
+    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
+    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
+    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
     @AppStorage(ReaderSettingsKey.lineSpacing) private var lineSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.paragraphSpacing) private var paragraphSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.theme) private var theme: ReaderTheme = .day
@@ -151,6 +154,19 @@ struct LocalReaderView: View {
                 return partial + Text(segment.text).foregroundStyle(theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)))
             }
         }
+    }
+
+    /// Same paragraph rendering as the online reader (`ReaderParagraphText`: 首行缩进, highlight
+    /// rules, 字距, 字重, 两端对齐).
+    private func paragraphView(_ paragraph: String) -> some View {
+        let normalized = String(paragraph.drop(while: \.isWhitespace))
+        return ReaderParagraphText(
+            prefix: paragraphIndent > 0 ? String(repeating: "　", count: paragraphIndent) : "",
+            segments: HighlightRuleApplier.segments(highlightRules, in: normalized),
+            font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
+            color: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
+            lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
+        )
     }
 
     private func indentedText(_ paragraph: String) -> Text {
@@ -326,9 +342,7 @@ struct LocalReaderView: View {
                     .id(-1)
 
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
-                    indentedText(paragraph)
-                        .font(ReaderFontOption.font(fontName, size: fontSize))
-                        .lineSpacing(lineSpacing)
+                    paragraphView(paragraph)
                         .padding(.horizontal, 4)
                         // See `ReaderView.pageBlock`'s matching `.contextMenu` doc comment -- same
                         // custom long-press menu, replacing the plain system Copy/Look Up/Share menu
@@ -896,6 +910,9 @@ struct LocalReaderStyleSheet: View {
     @AppStorage(ReaderSettingsKey.pageMarginLeading) private var pageMarginLeading: Double = 16
     @AppStorage(ReaderSettingsKey.pageMarginTrailing) private var pageMarginTrailing: Double = 16
     @AppStorage(ReaderSettingsKey.paragraphIndent) private var paragraphIndent: Int = 2
+    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
+    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
+    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @Environment(\.dismiss) private var dismiss
 
@@ -929,6 +946,17 @@ struct LocalReaderStyleSheet: View {
                         Slider(value: $paragraphSpacing, in: 0...32, step: 1)
                     }
                     Stepper("首行缩进（段落缩进）: \(paragraphIndent) 字符", value: $paragraphIndent, in: 0...4)
+                    VStack(alignment: .leading) {
+                        Text("字距: \(String(format: "%.1f", letterSpacing))")
+                        Slider(value: $letterSpacing, in: ReaderLetterSpacing.range, step: 0.5)
+                    }
+                    Picker("字重", selection: $fontWeightRaw) {
+                        ForEach(ReaderTextWeight.allCases) { weight in
+                            Text(weight.displayName).tag(weight.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("两端对齐", isOn: $justifyText)
                 }
 
                 Section("页边距") {

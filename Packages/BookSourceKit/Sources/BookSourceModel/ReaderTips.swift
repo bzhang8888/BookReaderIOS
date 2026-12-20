@@ -147,3 +147,32 @@ public enum ReaderTipText {
         }
     }
 }
+
+/// 字重 for the reading text (Legado's 字体粗细: 细 / 正常 / 粗, plus a 中粗 step).
+public enum ReaderTextWeight: String, CaseIterable, Identifiable, Codable, Sendable {
+    case light, regular, medium, bold
+
+    public var id: String { rawValue }
+
+    public init(stored: String?) {
+        self = stored.flatMap(ReaderTextWeight.init(rawValue:)) ?? .regular
+    }
+
+    public var displayName: String {
+        switch self {
+        case .light: return "细"
+        case .regular: return "常规"
+        case .medium: return "中粗"
+        case .bold: return "粗"
+        }
+    }
+}
+
+/// 字距 is stored in points and kept within what still reads well.
+public enum ReaderLetterSpacing {
+    public static let range: ClosedRange<Double> = 0...6
+
+    public static func clamped(_ value: Double) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+}

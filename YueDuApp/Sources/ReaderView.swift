@@ -134,6 +134,10 @@ struct ReaderView: View {
     @AppStorage(ReaderSettingsKey.tapZoneGrid) private var tapZoneGridRaw: String = ReaderTapZoneGrid.standardEncoded
     @AppStorage(ReaderSettingsKey.tapZoneGridPaged) private var pagedTapZoneGridRaw: String = ReaderTapZoneGrid.pagedStandardEncoded
     @AppStorage(ReaderSettingsKey.tipLayout) private var tipLayoutRaw = ReaderTipLayout.standard.encoded()
+    // 字距 / 字重 / 两端对齐 (read here so a change re-renders and re-paginates).
+    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
+    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
+    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
     private var tipLayout: ReaderTipLayout { ReaderTipLayout.decode(tipLayoutRaw) }
     @AppStorage(ReaderSettingsKey.volumeKeyPage) private var volumeKeyPageEnabled: Bool = false
     @State private var volumeButtonController = VolumeButtonPageTurnController()
@@ -2214,6 +2218,19 @@ struct ReaderView: View {
         }
     }
 
+    /// One paragraph through `ReaderParagraphText` (highlight rules, 首行缩进, 字距, 字重,
+    /// 两端对齐).
+    private func paragraphView(_ paragraph: String, indented: Bool) -> some View {
+        let normalized = indented ? String(paragraph.drop(while: \.isWhitespace)) : paragraph
+        return ReaderParagraphText(
+            prefix: indented && paragraphIndent > 0 ? String(repeating: "　", count: paragraphIndent) : "",
+            segments: HighlightRuleApplier.segments(highlightRules, in: normalized),
+            font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
+            color: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
+            lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
+        )
+    }
+
     /// Prepends `paragraphIndent` full-width spaces before running the paragraph through
     /// `highlightedText` -- real usage feedback wanted every paragraph's first line indented like
     /// real Chinese print typesetting, not just the ones lucky enough to come from a book source
@@ -2783,15 +2800,7 @@ struct ReaderView: View {
         VStack(alignment: .leading, spacing: paragraphSpacing) {
             ForEach(Array(chunks.enumerated()), id: \.offset) { chunkOffset, chunk in
                 let isContinuation = chunkOffset == 0 && chunk.paragraphIndex == previousPageLastParagraphIndex
-                Group {
-                    if isContinuation {
-                        highlightedText(chunk.text)
-                    } else {
-                        indentedText(chunk.text)
-                    }
-                }
-                .font(ReaderFontOption.font(fontName, size: fontSize))
-                .lineSpacing(lineSpacing)
+                paragraphView(chunk.text, indented: !isContinuation)
                 .padding(.horizontal, 4)
                 .background(
                     isReadAloudSpeaking && chunk.paragraphIndex == readAloudCurrentParagraphIndex
@@ -3149,7 +3158,7 @@ struct ReaderView: View {
     /// measured screen area) is part of the key, so `.task(id:)` only re-paginates when something
     /// that actually affects page breaks changes, not on every unrelated body re-evaluation.
     private func scrollPaginationKey(size: CGSize) -> String {
-        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(fontActivation)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
+        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(fontActivation)-\(fontWeightRaw)-\(letterSpacing)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
     }
 
     /// Real, TextKit-measured pagination for `.scroll` mode -- see `pageLayout`'s doc comment for

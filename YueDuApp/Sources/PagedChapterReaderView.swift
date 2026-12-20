@@ -63,6 +63,9 @@ struct PagedChapterReaderView: View {
     /// The reader's configurable 3×3 tap zones (screen coordinates in, what to do out); `nil` keeps
     /// the fixed left / middle / right layout.
     var resolveTap: ((CGPoint) -> PagedTapResult)? = nil
+    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
+    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
+    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @State private var layout: ChapterPageLayout?
     @State private var currentPageIndex: Int = 0
@@ -147,7 +150,7 @@ struct PagedChapterReaderView: View {
     }
 
     private func paginationKey(size: CGSize) -> String {
-        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(ReaderFontOption.isInstalled(fontName))-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
+        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(ReaderFontOption.isInstalled(fontName))-\(fontWeightRaw)-\(letterSpacing)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
     }
 
     private func repaginate(size: CGSize) async {
@@ -193,16 +196,13 @@ struct PagedChapterReaderView: View {
     @ViewBuilder
     private func styledChunk(_ chunk: ChapterPageLayout.Chunk) -> some View {
         let isSpeaking = readAloudParagraphIndex == chunk.paragraphIndex
-        let segments = HighlightRuleApplier.segments(highlightRules, in: chunk.text)
-        segments.reduce(Text("")) { partial, segment in
-            if let rule = segment.rule {
-                return partial + Text.highlighted(segment.text, rule: rule)
-            } else {
-                return partial + Text(segment.text).foregroundStyle(textColor)
-            }
-        }
-        .font(ReaderFontOption.font(fontName, size: fontSize))
-        .lineSpacing(lineSpacing)
+        ReaderParagraphText(
+            prefix: "",
+            segments: HighlightRuleApplier.segments(highlightRules, in: chunk.text),
+            font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
+            color: textColor, lineSpacing: lineSpacing,
+            kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
+        )
         .background(isSpeaking ? Color.accentColor.opacity(0.15) : Color.clear)
     }
 

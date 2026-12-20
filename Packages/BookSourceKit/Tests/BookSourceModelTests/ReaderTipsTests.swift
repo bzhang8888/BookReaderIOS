@@ -63,4 +63,14 @@ final class ReaderTipsTests: XCTestCase {
         XCTAssertTrue(ReaderTipSlot.timeAndBattery.showsBattery)
         XCTAssertFalse(ReaderTipSlot.time.showsBattery)
     }
+
+    func testTextWeightAndLetterSpacing() {
+        XCTAssertEqual(ReaderTextWeight(stored: "bold"), .bold)
+        XCTAssertEqual(ReaderTextWeight(stored: nil), .regular)
+        XCTAssertEqual(ReaderTextWeight(stored: "heavy"), .regular)
+        XCTAssertEqual(ReaderTextWeight.medium.displayName, "中粗")
+        XCTAssertEqual(ReaderLetterSpacing.clamped(-2), 0)
+        XCTAssertEqual(ReaderLetterSpacing.clamped(2.5), 2.5)
+        XCTAssertEqual(ReaderLetterSpacing.clamped(99), 6)
+    }
 }

@@ -21,7 +21,8 @@ import UIKit
 enum ChapterPaginator {
     /// Character ranges (into `text`, as `NSString` indices) for each page, in order.
     static func paginate(
-        text: String, font: UIFont, lineSpacing: CGFloat, paragraphSpacing: CGFloat, pageSize: CGSize
+        text: String, font: UIFont, lineSpacing: CGFloat, paragraphSpacing: CGFloat, pageSize: CGSize,
+        kerning: CGFloat = ReaderTypography.letterSpacing
     ) -> [NSRange] {
         let fullLength = (text as NSString).length
         guard pageSize.width > 0, pageSize.height > 0, fullLength > 0 else {
@@ -31,8 +32,9 @@ enum ChapterPaginator {
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.lineSpacing = lineSpacing
         paragraphStyle.paragraphSpacing = paragraphSpacing
+        // 字距 changes how many characters fit a line, so pages are measured with it too.
         let textStorage = NSTextStorage(
-            string: text, attributes: [.font: font, .paragraphStyle: paragraphStyle]
+            string: text, attributes: [.font: font, .paragraphStyle: paragraphStyle, .kern: kerning]
         )
         let layoutManager = NSLayoutManager()
         textStorage.addLayoutManager(layoutManager)

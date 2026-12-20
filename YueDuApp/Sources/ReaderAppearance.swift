@@ -43,13 +43,20 @@ enum ReaderFontOption: String, CaseIterable, Identifiable {
 
     /// The font pagination measures with -- falls back to the system font until a downloadable
     /// family has actually been activated, so measuring and drawing always agree.
-    static func uiFont(_ family: String, size: CGFloat) -> UIFont {
-        guard !family.isEmpty, UIFont.familyNames.contains(family) else { return .systemFont(ofSize: size) }
-        return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: family]), size: size)
+    /// `weight` defaults to the reader's 字重 setting, so every measuring and drawing call site uses
+    /// the same weight.
+    static func uiFont(_ family: String, size: CGFloat, weight: ReaderTextWeight = ReaderTypography.weight) -> UIFont {
+        let uiWeight = ReaderTypography.uiWeight(weight)
+        guard !family.isEmpty, UIFont.familyNames.contains(family) else { return .systemFont(ofSize: size, weight: uiWeight) }
+        let descriptor = UIFontDescriptor(fontAttributes: [
+            .family: family,
+            .traits: [UIFontDescriptor.TraitKey.weight: uiWeight],
+        ])
+        return UIFont(descriptor: descriptor, size: size)
     }
 
-    static func font(_ family: String, size: CGFloat) -> Font {
-        Font(uiFont(family, size: size) as CTFont)
+    static func font(_ family: String, size: CGFloat, weight: ReaderTextWeight = ReaderTypography.weight) -> Font {
+        Font(uiFont(family, size: size, weight: weight) as CTFont)
     }
 
     /// Downloads (first time) or re-activates (every launch -- downloaded system fonts aren't
@@ -270,5 +277,31 @@ enum ReaderCustomFonts {
         guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor],
               let first = descriptors.first else { return nil }
         return CTFontDescriptorCopyAttribute(first, kCTFontFamilyNameAttribute) as? String
+    }
+}
+
+/// 字距 / 字重 / 两端对齐 -- read straight from the settings so the paginator and every paragraph
+/// view agree without threading three more values through each call.
+enum ReaderTypography {
+    static var letterSpacing: CGFloat {
+        CGFloat(ReaderLetterSpacing.clamped(UserDefaults.standard.double(forKey: ReaderSettingsKey.letterSpacing)))
+    }
+
+    static var weight: ReaderTextWeight {
+        ReaderTextWeight(stored: UserDefaults.standard.string(forKey: ReaderSettingsKey.fontWeight))
+    }
+
+    /// Default on, like Legado's 两端对齐.
+    static var justified: Bool {
+        UserDefaults.standard.object(forKey: ReaderSettingsKey.justifyText) as? Bool ?? true
+    }
+
+    static func uiWeight(_ weight: ReaderTextWeight) -> UIFont.Weight {
+        switch weight {
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .bold: return .bold
+        }
     }
 }

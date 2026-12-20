@@ -19,6 +19,9 @@ struct ReaderStyleSheet: View {
     @AppStorage(ReaderSettingsKey.pageMarginLeading) private var pageMarginLeading: Double = 16
     @AppStorage(ReaderSettingsKey.pageMarginTrailing) private var pageMarginTrailing: Double = 16
     @AppStorage(ReaderSettingsKey.paragraphIndent) private var paragraphIndent: Int = 2
+    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
+    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
+    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @Environment(\.dismiss) private var dismiss
 
@@ -60,6 +63,17 @@ struct ReaderStyleSheet: View {
                     // Labeling it with both isn't pretty, but it's exactly the kind of thing worth
                     // being a little redundant about so the setting is actually discoverable.
                     Stepper("首行缩进（段落缩进）: \(paragraphIndent) 字符", value: $paragraphIndent, in: 0...4)
+                    VStack(alignment: .leading) {
+                        Text("字距: \(String(format: "%.1f", letterSpacing))")
+                        Slider(value: $letterSpacing, in: ReaderLetterSpacing.range, step: 0.5)
+                    }
+                    Picker("字重", selection: $fontWeightRaw) {
+                        ForEach(ReaderTextWeight.allCases) { weight in
+                            Text(weight.displayName).tag(weight.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("两端对齐", isOn: $justifyText)
                 }
 
                 // Real usage feedback wanted all 4 margins adjustable independently, not one shared

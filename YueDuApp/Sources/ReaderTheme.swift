@@ -223,6 +223,10 @@ enum ReaderSettingsKey {
     static let tapZoneGridPaged = "reader.tapZoneGridPaged"
     /// JSON `ReaderTipLayout` -- 页眉页脚 slots.
     static let tipLayout = "reader.tipLayout"
+    /// 字距 (points), 字重 (`ReaderTextWeight` raw value), 两端对齐 (default on).
+    static let letterSpacing = "reader.letterSpacing"
+    static let fontWeight = "reader.fontWeight"
+    static let justifyText = "reader.justifyText"
     /// Off by default -- matches Legado's own `volumeKeyPage` being opt-in, since hijacking the
     /// hardware volume buttons is surprising behavior if the user didn't ask for it.
     static let volumeKeyPage = "reader.volumeKeyPage"
