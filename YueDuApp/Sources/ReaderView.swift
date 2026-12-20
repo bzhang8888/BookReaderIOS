@@ -66,6 +66,7 @@ struct ReaderView: View {
     /// has loaded, from the saved position.
     @State private var pendingAutoReadAloud = false
     @State private var isShowingPagedBookInfo = false
+    @State private var pagedFirstParagraphIndex = 0
     @State private var isShowingChapterWebPage = false
     /// 选择文字: the chapter shown in a selectable text view, and what was picked there -- run once
     /// that sheet has closed.
@@ -482,7 +483,8 @@ struct ReaderView: View {
                         }
                     },
                     onRequestNextChapter: { goTo(currentIndex + 1) },
-                    onPageChanged: { current, total in pagedPageProgress = (current, total) }
+                    onPageChanged: { current, total in pagedPageProgress = (current, total) },
+                    onFirstParagraphChanged: { pagedFirstParagraphIndex = $0 }
                 )
             } else {
                 scrollModeBody()
@@ -1287,7 +1289,8 @@ struct ReaderView: View {
         if !pageTurnStyle.isPaginated, let pageLayout, pageLayout.pages.indices.contains(currentPageIndexInChapter) {
             return pageLayout.visibleChunks(forPage: currentPageIndexInChapter).first?.paragraphIndex ?? 0
         }
-        return 0
+        // 翻页 modes keep their own page; `PagedChapterReaderView` reports its first paragraph.
+        return pageTurnStyle.isPaginated ? pagedFirstParagraphIndex : 0
     }
 
     /// The read-aloud player: what's happening, previous/next paragraph, pause/continue, sleep

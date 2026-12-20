@@ -58,6 +58,8 @@ struct PagedChapterReaderView: View {
     /// (currentPageOneBased, totalPages) -- purely for the parent's progress display; this view
     /// doesn't render its own page-count UI.
     let onPageChanged: (Int, Int) -> Void
+    /// The first paragraph on the page now showing -- lets the reader start 听书 from here.
+    var onFirstParagraphChanged: (Int) -> Void = { _ in }
 
     @State private var layout: ChapterPageLayout?
     @State private var currentPageIndex: Int = 0
@@ -136,6 +138,7 @@ struct PagedChapterReaderView: View {
         .onChange(of: currentPageIndex) { _, newValue in
             guard let layout else { return }
             onPageChanged(newValue + 1, layout.pages.count)
+            onFirstParagraphChanged(layout.visibleChunks(forPage: newValue).first?.paragraphIndex ?? 0)
         }
     }
 
@@ -168,6 +171,7 @@ struct PagedChapterReaderView: View {
         transition = nil
         transitionProgress = 0
         onPageChanged(currentPageIndex + 1, newLayout.pages.count)
+        onFirstParagraphChanged(newLayout.visibleChunks(forPage: currentPageIndex).first?.paragraphIndex ?? 0)
     }
 
     @ViewBuilder
