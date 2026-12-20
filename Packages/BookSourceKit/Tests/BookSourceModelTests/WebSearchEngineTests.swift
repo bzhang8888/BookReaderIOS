@@ -19,7 +19,11 @@ final class WebSearchEngineTests: XCTestCase {
         XCTAssertNil(engine.url(forQuery: "   "))
     }
 
-    func testDefaultsIncludeBingAndBaidu() {
-        XCTAssertEqual(WebSearchEngine.defaults.map(\.name), ["必应", "百度"])
+    func testDefaultsMatchTheReferenceAppsEngines() {
+        XCTAssertEqual(WebSearchEngine.defaults.map(\.name), ["百度", "神马", "360", "搜狗", "必应", "谷歌"])
+        XCTAssertEqual(Set(WebSearchEngine.defaults.map(\.id)).count, WebSearchEngine.defaults.count)
+        for engine in WebSearchEngine.defaults {
+            XCTAssertNotNil(engine.url(forQuery: "大明 王"), engine.name)
+        }
     }
 }

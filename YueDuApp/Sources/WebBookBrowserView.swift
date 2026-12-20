@@ -21,6 +21,18 @@ struct WebBookBrowserView: View {
     @State private var message: String?
     @State private var isConverting = false
     @FocusState private var addressFocused: Bool
+    /// Opens straight onto this page -- the search screen's 搜索网页 engines land here.
+    var initialURL: URL?
+    var initialQuery: String = ""
+    var initialEngineID: String?
+
+    init(initialURL: URL? = nil, initialQuery: String = "", initialEngineID: String? = nil) {
+        self.initialURL = initialURL
+        self.initialQuery = initialQuery
+        self.initialEngineID = initialEngineID
+        _address = State(initialValue: initialQuery)
+        if let initialEngineID { _engineID = State(initialValue: initialEngineID) }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +80,13 @@ struct WebBookBrowserView: View {
         .task {
             let custom = (try? await env.webSearchEngineStore.all()) ?? []
             engines = WebSearchEngine.defaults + custom
-            if browser.url == nil { addressFocused = true }
+            if browser.url == nil {
+                if let initialURL {
+                    browser.load(initialURL)
+                } else {
+                    addressFocused = true
+                }
+            }
         }
         .onChange(of: browser.url) { _, url in
             if !addressFocused { address = url?.absoluteString ?? address }
@@ -207,6 +225,8 @@ final class BookBrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var detected: Detection?
 
     weak var webView: WKWebView?
+    /// A load requested before the web view exists (opening the browser straight onto a search).
+    private var pendingURL: URL?
     private var observations: [NSKeyValueObservation] = []
     private var detectionTask: Task<Void, Never>?
 
@@ -221,11 +241,19 @@ final class BookBrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
             webView.observe(\.canGoForward) { [weak self] view, _ in Task { @MainActor in self?.canGoForward = view.canGoForward } },
             webView.observe(\.isLoading) { [weak self] view, _ in Task { @MainActor in if !view.isLoading { self?.progress = 1 } } },
         ]
+        if let pendingURL {
+            self.pendingURL = nil
+            webView.load(URLRequest(url: pendingURL))
+        }
     }
 
     func load(_ url: URL) {
         detected = nil
-        webView?.load(URLRequest(url: url))
+        if let webView {
+            webView.load(URLRequest(url: url))
+        } else {
+            pendingURL = url
+        }
     }
 
     func currentHTML() async -> String {

@@ -20,66 +20,97 @@ struct GlobalSearchView: View {
 
     @EnvironmentObject private var env: AppEnvironment
     @State private var keyword: String = ""
+    /// Every enabled source; `searchSources` narrows it to the chosen scope.
     @State private var sources: [BookSource] = []
     @State private var groups: [GroupedSearchResult] = []
     @State private var completedCount = 0
     @State private var failedCount = 0
     // Real usage feedback: "3 个书源搜索失败" told you *a* number failed but nothing about which
     // ones or why, so a source that's actually broken (unsupported rule syntax, dead domain, ...)
-    // was indistinguishable from one that just hit a transient network hiccup. Kept alongside
-    // `failedCount` rather than derived from it since this needs the actual outcomes, not just a
-    // tally.
+    // was indistinguishable from one that just hit a transient network hiccup.
     @State private var failedOutcomes: [MultiSourceSearchService.SourceOutcome] = []
     @State private var isShowingFailedSources = false
     @State private var isSearching = false
     @State private var hasSearchedOnce = false
     @State private var searchTask: Task<Void, Never>?
+    /// The keyword and sources of the search on screen -- what 继续 resumes with after 暂停.
+    @State private var activeKeyword = ""
+    @State private var searchTotal = 0
+    @State private var pendingSourceUrls: [String] = []
     // Real bug found comparing against Legado: `.sourceCount` used to be the default, ranking purely
     // by how many sources found a title and ignoring relevance entirely -- Legado's real search
-    // (`SearchModel.mergeItems`) always ranks by title-match closeness first, source count only as a
-    // same-tier tiebreaker, unconditionally (not a toggle). `.relevance` mode already implements that
-    // correct ranking; it just wasn't the default.
+    // (`SearchModel.mergeItems`) always ranks by title-match closeness first.
     @State private var sortMode: SearchSortMode = .relevance
     @State private var searchHistory: [String] = []
     @State private var shelfKeys: Set<String> = []
     @State private var allShelfBooks: [ShelfBook] = []
+    @State private var localBooks: [LocalBook] = []
     @State private var relevanceFilter: SearchRelevanceFilter = .all
     // Precomputed once per settled search (see `recomputeRelevanceBuckets`), not a computed
-    // property re-run on every body evaluation -- similarity scoring is O(title length × keyword
-    // length) per result, and the reference reading app's own search results can run into the
-    // thousands, so recomputing all of them on every SwiftUI redraw would be real, avoidable work.
+    // property re-run on every body evaluation.
     @State private var relevanceBuckets: [SearchRelevanceFilter: [GroupedSearchResult]] = [:]
+
+    // The reference reading app's search screen, above the results: 「搜索小说: 全部书源 / 指定书源
+    // ⚙」, 「搜索网页: 百度 神马 360 搜狗 微软 谷歌」, then 「本地书籍 全部 ◯ 仅书架 编辑」.
+    @AppStorage("search.scope") private var scopeStorage = ""
+    @AppStorage("search.precision") private var precisionSearch = false
+    @AppStorage("search.localShelfOnly") private var localShelfOnly = false
+    @State private var engines: [WebSearchEngine] = WebSearchEngine.defaults
+    @State private var webTarget: WebSearchTarget?
+    @State private var isShowingScopePicker = false
+    @State private var isEditingLocalBooks = false
+    @State private var pendingRemoval: LocalMatch?
+    @FocusState private var isFieldFocused: Bool
 
     init(initialKeyword: String = "") {
         self.initialKeyword = initialKeyword
         _keyword = State(initialValue: initialKeyword)
     }
 
+    private var scope: SearchScope { SearchScope(storageString: scopeStorage) }
+    private var searchSources: [BookSource] { scope.resolve(sources) }
+
     private var displayedGroups: [GroupedSearchResult] {
         relevanceBuckets[relevanceFilter] ?? groups
     }
 
+    private var trimmedKeyword: String { keyword.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        List {
-            if !keyword.isEmpty && !hasSearchedOnce {
-                shelfMatchSection
+        ScrollViewReader { proxy in
+            List {
+                if !hasSearchedOnce {
+                    searchOptionsSection
+                    if !trimmedKeyword.isEmpty {
+                        localBooksSection
+                    } else {
+                        historySection
+                    }
+                }
+                if isSearching || hasSearchedOnce {
+                    statusRow.id(ScrollAnchor.top)
+                }
+                if hasSearchedOnce && !isSearching && !groups.isEmpty {
+                    relevanceFilterRow
+                }
+                ForEach(displayedGroups) { group in
+                    NavigationLink {
+                        destination(for: group)
+                    } label: {
+                        SearchResultRow(group: group, isInShelf: shelfKeys.contains(
+                            GroupedSearchResult.groupKey(name: group.name, author: group.author)
+                        ))
+                    }
+                }
+                if hasSearchedOnce && !displayedGroups.isEmpty {
+                    Color.clear.frame(height: 56).listRowSeparator(.hidden).id(ScrollAnchor.bottom)
+                }
             }
-            if keyword.isEmpty {
-                historySection
-            }
-            if isSearching || hasSearchedOnce {
-                statusRow
-            }
-            if hasSearchedOnce && !isSearching && !groups.isEmpty {
-                relevanceFilterRow
-            }
-            ForEach(displayedGroups) { group in
-                NavigationLink {
-                    destination(for: group)
-                } label: {
-                    SearchResultRow(group: group, isInShelf: shelfKeys.contains(
-                        GroupedSearchResult.groupKey(name: group.name, author: group.author)
-                    ))
+            .listStyle(.plain)
+            .scrollDismissesKeyboard(.immediately)
+            .overlay(alignment: .bottomTrailing) {
+                if hasSearchedOnce && !groups.isEmpty {
+                    resultControls(proxy: proxy)
                 }
             }
         }
@@ -89,26 +120,23 @@ struct GlobalSearchView: View {
                     "没有已启用的书源", systemImage: "tray",
                     description: Text("去书源库导入并启用至少一个书源")
                 )
-            } else if hasSearchedOnce && !isSearching && groups.isEmpty {
-                ContentUnavailableView.search(text: keyword)
+            } else if hasSearchedOnce && !isSearching && groups.isEmpty && pendingSourceUrls.isEmpty {
+                ContentUnavailableView.search(text: activeKeyword)
             }
         }
+        // Real usage feedback: with `.searchable` the field kept tucking itself away and had to be
+        // pulled back down from the top of the screen. The reference app's box is simply part of
+        // the page; this one is pinned above the list and never hides.
+        .safeAreaInset(edge: .top, spacing: 0) { searchBar }
         .navigationTitle("搜索")
-        // `.navigationBarDrawer(displayMode: .always)` keeps the field permanently expanded in the
-        // nav bar instead of collapsing to a search icon you have to tap first -- matches Legado's
-        // own search screen, where the box is embedded in the title bar and always visible.
-        .searchable(
-            text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索所有已启用的书源"
-        )
-        .onSubmit(of: .search) { startSearching() }
-        // Real bug found comparing against Legado: `hasSearchedOnce` used to only ever flip to
-        // `true` (set once in `startSearching()`, never reset), so the "书架同名书籍" convenience
-        // section permanently disappeared after the first search in a screen visit -- even after
-        // clearing the field and typing a brand-new query. Legado's own equivalent re-shows this any
-        // time the field is being retyped, regardless of past searches; clearing back to empty is the
-        // natural point to reset here too.
+        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: keyword) { _, newValue in
-            if newValue.isEmpty { hasSearchedOnce = false }
+            // Retyping goes back to the pre-search screen (scope, web engines, local matches),
+            // same as Legado re-showing its "书架中同名书籍" while the field is being edited.
+            if hasSearchedOnce, newValue.trimmingCharacters(in: .whitespacesAndNewlines) != activeKeyword {
+                if isSearching { stopSearching() }
+                hasSearchedOnce = false
+            }
         }
         .toolbar {
             if hasSearchedOnce && !groups.isEmpty {
@@ -132,37 +160,264 @@ struct GlobalSearchView: View {
             }
         }
         .onChange(of: sortMode) { _, _ in applyRanking() }
+        .navigationDestination(item: $webTarget) { target in
+            WebBookBrowserView(initialURL: target.url, initialQuery: target.query, initialEngineID: target.engineID)
+        }
+        .sheet(isPresented: $isShowingScopePicker) {
+            SearchScopePickerView(sources: sources, scope: scope) { newScope in
+                scopeStorage = newScope.storageString
+            }
+        }
+        .confirmationDialog(
+            "移除《\(pendingRemoval?.name ?? "")》？", isPresented: Binding(
+                get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+            ), titleVisibility: .visible
+        ) {
+            Button(pendingRemoval?.isLocal == true ? "删除本地书籍" : "移出书架", role: .destructive) {
+                if let match = pendingRemoval { remove(match) }
+            }
+        }
         .task {
             sources = (try? await env.bookSourceStore.enabled()) ?? []
+            let custom = (try? await env.webSearchEngineStore.all()) ?? []
+            engines = WebSearchEngine.defaults + custom
             await reloadHistory()
             await reloadShelfBooks()
-            if !initialKeyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !trimmedKeyword.isEmpty && !initialKeyword.isEmpty && !hasSearchedOnce {
                 startSearching()
+            } else if keyword.isEmpty {
+                isFieldFocused = true
             }
         }
     }
 
-    /// Live-filters the shelf as the user types, *before* they've actually submitted a search --
-    /// matches Legado's own pre-search empty state, which shows "书架中同名书籍" above the search
-    /// history so a book you already own surfaces immediately without waiting on a network search.
-    @ViewBuilder
-    private var shelfMatchSection: some View {
-        let matches = allShelfBooks.filter { $0.name.localizedCaseInsensitiveContains(keyword) }
-        if !matches.isEmpty {
-            Section("书架中同名书籍") {
-                ForEach(matches) { book in
-                    NavigationLink {
-                        ShelfBookResumeView(book: book)
+    // MARK: - Search bar
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("书名或作者", text: $keyword)
+                    .focused($isFieldFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .onSubmit { startSearching() }
+                if !keyword.isEmpty {
+                    Button {
+                        keyword = ""
+                        isFieldFocused = true
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(book.name).font(.headline)
-                            if let author = book.author, !author.isEmpty {
-                                Text(author).font(.caption).foregroundStyle(.secondary)
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+
+            Button("搜索") { startSearching() }
+                .disabled(trimmedKeyword.isEmpty || sources.isEmpty)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    // MARK: - Scope + web engines
+
+    private var searchOptionsSection: some View {
+        Section {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("搜索小说").font(.subheadline).foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                FlowLayout(spacing: 8) {
+                    OptionChip(title: "全部书源(\(sources.count))", isSelected: scope.isAll) {
+                        scopeStorage = SearchScope.all.storageString
+                    }
+                    OptionChip(
+                        title: scope.isAll ? "指定书源" : "\(scope.displayName(in: sources))(\(searchSources.count))",
+                        isSelected: !scope.isAll
+                    ) {
+                        isShowingScopePicker = true
+                    }
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Toggle("精准搜索", isOn: $precisionSearch)
+                    Button("选择指定书源…") { isShowingScopePicker = true }
+                } label: {
+                    Image(systemName: "gearshape").padding(6)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("搜索网页").font(.subheadline).foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                FlowLayout(spacing: 8) {
+                    ForEach(engines) { engine in
+                        OptionChip(title: engine.name, isSelected: false) { openWeb(engine) }
+                    }
+                }
+                Spacer(minLength: 0)
+                NavigationLink {
+                    WebSearchEngineListView()
+                } label: {
+                    Image(systemName: "text.magnifyingglass").padding(6)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+            }
+            if precisionSearch {
+                Text("已开启精准搜索：只显示书名、作者或分类包含关键词的结果")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .listRowSeparator(.hidden)
+    }
+
+    private func openWeb(_ engine: WebSearchEngine) {
+        isFieldFocused = false
+        let query = trimmedKeyword
+        if !query.isEmpty {
+            Task {
+                try? await env.searchHistoryStore.record(query)
+                await reloadHistory()
+            }
+        }
+        webTarget = WebSearchTarget(engineID: engine.id, query: query, url: engine.url(forQuery: query))
+    }
+
+    // MARK: - Local books
+
+    /// The books you already have that match what's typed -- the reference app's 「本地书籍」
+    /// grid, live as you type. "全部" includes imported local files; "仅书架" only online books on
+    /// the shelf. 编辑 shows a remove badge on each.
+    private var localMatches: [LocalMatch] {
+        let key = trimmedKeyword
+        guard !key.isEmpty else { return [] }
+        var matches = allShelfBooks
+            .filter { $0.name.localizedCaseInsensitiveContains(key) || ($0.author?.localizedCaseInsensitiveContains(key) ?? false) }
+            .map { book -> LocalMatch in
+                let unread = book.totalChapterCount.map { max($0 - (book.lastReadChapterIndex ?? -1) - 1, 0) }
+                let sourceName = sources.first { $0.bookSourceUrl == book.bookSourceUrl }?.bookSourceName
+                return LocalMatch(
+                    id: "shelf:" + book.bookUrl, name: book.name, coverUrl: book.coverUrl,
+                    subtitle: sourceName ?? book.author ?? "", unread: unread, shelfBook: book, localBook: nil
+                )
+            }
+        if !localShelfOnly {
+            matches += localBooks
+                .filter { $0.title.localizedCaseInsensitiveContains(key) }
+                .map { book in
+                    let unread = max(book.chapters.count - (book.lastReadChapterIndex ?? -1) - 1, 0)
+                    return LocalMatch(
+                        id: "local:" + book.id, name: book.title, coverUrl: nil,
+                        subtitle: "本地", unread: unread, shelfBook: nil, localBook: book
+                    )
+                }
+        }
+        return matches
+    }
+
+    @ViewBuilder
+    private var localBooksSection: some View {
+        let matches = localMatches
+        Section {
+            if matches.isEmpty {
+                Text(localShelfOnly ? "书架里没有相关的书" : "书架和本地书籍里没有相关的书")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 14) {
+                    ForEach(matches) { match in
+                        localBookCard(match)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text("本地书籍")
+                Spacer()
+                Text("全部").font(.caption).foregroundStyle(localShelfOnly ? .secondary : .primary)
+                Toggle("", isOn: $localShelfOnly).labelsHidden().scaleEffect(0.75).frame(width: 44)
+                Text("仅书架").font(.caption).foregroundStyle(localShelfOnly ? .primary : .secondary)
+                Button(isEditingLocalBooks ? "完成" : "编辑") { isEditingLocalBooks.toggle() }
+                    .font(.caption)
+                    .padding(.leading, 8)
+                    .disabled(matches.isEmpty && !isEditingLocalBooks)
+            }
+            .textCase(nil)
+        }
+        .listRowSeparator(.hidden)
+    }
+
+    private func localBookCard(_ match: LocalMatch) -> some View {
+        NavigationLink {
+            if let book = match.shelfBook {
+                ShelfBookResumeView(book: book)
+            } else if let book = match.localBook {
+                LocalReaderView(book: book)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                AsyncImage(url: match.coverUrl.flatMap(URL.init(string:))) { phase in
+                    if let image = phase.image {
+                        image.resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.secondary.opacity(0.15))
+                            .overlay {
+                                Text(match.name)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .padding(6)
                             }
+                    }
+                }
+                .aspectRatio(3 / 4, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .topTrailing) {
+                    if isEditingLocalBooks {
+                        Button {
+                            pendingRemoval = match
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.title3)
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, .red)
                         }
+                        .buttonStyle(.plain)
+                        .offset(x: 6, y: -6)
+                    }
+                }
+                Text(match.name).font(.footnote).lineLimit(1)
+                if !match.subtitle.isEmpty {
+                    Text(match.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if let unread = match.unread {
+                    HStack(spacing: 3) {
+                        Text("\(unread)章未读").font(.caption2).foregroundStyle(.secondary)
+                        if unread > 0 { Circle().fill(.red).frame(width: 5, height: 5) }
                     }
                 }
             }
+        }
+        .buttonStyle(.plain)
+        .disabled(isEditingLocalBooks)
+    }
+
+    private func remove(_ match: LocalMatch) {
+        pendingRemoval = nil
+        Task {
+            if let book = match.shelfBook {
+                _ = try? await env.shelfStore.remove(bookUrl: book.bookUrl)
+            } else if let book = match.localBook {
+                try? await env.localBookStore.remove(id: book.id)
+            }
+            await reloadShelfBooks()
         }
     }
 
@@ -186,7 +441,9 @@ struct GlobalSearchView: View {
                     }
                     .font(.caption)
                 }
+                .textCase(nil)
             }
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -205,27 +462,43 @@ struct GlobalSearchView: View {
 
     @ViewBuilder
     private var statusRow: some View {
-        HStack {
-            if isSearching {
-                ProgressView()
-                Text("搜索中… \(completedCount)/\(sources.count) 个书源已完成")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("停止搜索", role: .destructive) { stopSearching() }
-                    .font(.caption)
-            } else if failedCount > 0 {
-                Button {
-                    isShowingFailedSources = true
-                } label: {
-                    Text("\(summaryText) · 查看详情")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if isSearching {
+                    ProgressView()
+                    Text("搜索中… \(completedCount)/\(searchTotal) 个书源已完成")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                } else if !pendingSourceUrls.isEmpty {
+                    Text("已暂停 · \(completedCount)/\(searchTotal) 个书源已完成 · 找到 \(groups.count) 本")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("继续") { resumeSearching() }.font(.caption)
+                } else if failedCount > 0 {
+                    Button {
+                        isShowingFailedSources = true
+                    } label: {
+                        Text("\(summaryText) · 查看详情")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Text(summaryText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-            } else {
-                Text(summaryText)
-                    .font(.caption)
+            }
+            if searchTotal > 0 && (isSearching || !pendingSourceUrls.isEmpty) {
+                ProgressView(value: Double(completedCount), total: Double(max(searchTotal, 1)))
+                    .progressViewStyle(.linear)
+            }
+            if !scope.isAll || precisionSearch {
+                Text([scope.isAll ? nil : "范围：\(scope.displayName(in: sources))", precisionSearch ? "精准搜索" : nil]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
@@ -240,32 +513,50 @@ struct GlobalSearchView: View {
             : "共找到 \(groups.count) 本书"
     }
 
+    /// The reference app's floating 回到顶部 / 暂停·继续 / 到底部 buttons on its results screen.
+    private func resultControls(proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 10) {
+            floatingButton("arrow.up.to.line") {
+                withAnimation { proxy.scrollTo(ScrollAnchor.top, anchor: .top) }
+            }
+            if isSearching {
+                floatingButton("pause.fill") { stopSearching() }
+            } else if !pendingSourceUrls.isEmpty {
+                floatingButton("play.fill") { resumeSearching() }
+            }
+            floatingButton("arrow.down.to.line") {
+                withAnimation { proxy.scrollTo(ScrollAnchor.bottom, anchor: .bottom) }
+            }
+        }
+        .padding()
+    }
+
+    private func floatingButton(_ systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
     /// 精确/≥70%/<70%/全部 filter tabs, each showing a live count -- matches the reference reading
-    /// app's own real search-results screen. A horizontally scrollable row rather than a fixed
-    /// segmented control since the labels are asymmetric widths ("精确(0)" vs "<70%(3248)").
+    /// app's own real search-results screen.
     @ViewBuilder
     private var relevanceFilterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(SearchRelevanceFilter.allCases) { filter in
                     let count = relevanceBuckets[filter]?.count ?? 0
-                    Button {
+                    OptionChip(title: "\(filter.displayName)(\(count))", isSelected: relevanceFilter == filter) {
                         relevanceFilter = filter
-                    } label: {
-                        Text("\(filter.displayName)(\(count))")
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                relevanceFilter == filter
-                                    ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(relevanceFilter == filter ? Color.accentColor : Color.primary)
                     }
-                    .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal)
+            .padding(.vertical, 6)
         }
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
@@ -284,27 +575,24 @@ struct GlobalSearchView: View {
         let shelfBooks = (try? await env.shelfStore.all()) ?? []
         allShelfBooks = shelfBooks
         shelfKeys = Set(shelfBooks.map { GroupedSearchResult.groupKey(name: $0.name, author: $0.author) })
+        localBooks = (try? await env.localBookStore.all()) ?? []
     }
 
-    /// Re-applies the current sort mode to whatever's already been collected -- called both once
-    /// results settle and whenever the user changes `sortMode`, so switching sort order doesn't
-    /// require re-running the search.
+    /// Re-applies the current sort mode to whatever's already been collected.
     private func applyRanking() {
         switch sortMode {
         case .sourceCount:
             groups = groups.rankedBySourceCount()
         case .relevance:
-            groups = groups.rankedByRelevance(query: keyword)
+            groups = groups.rankedByRelevance(query: activeKeyword)
         }
         recomputeRelevanceBuckets()
     }
 
     /// Buckets `groups` by title similarity to the search keyword -- matches the reference reading
-    /// app's real 精确/≥70%/<70%/全部 tabs. Computed once here (see `relevanceBuckets`'s own doc
-    /// comment for why this isn't a plain computed property) rather than per-row, so switching tabs
-    /// is just a dictionary lookup.
+    /// app's real 精确/≥70%/<70%/全部 tabs.
     private func recomputeRelevanceBuckets() {
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = activeKeyword
         var exact: [GroupedSearchResult] = []
         var high: [GroupedSearchResult] = []
         var low: [GroupedSearchResult] = []
@@ -322,8 +610,10 @@ struct GlobalSearchView: View {
     }
 
     private func startSearching() {
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trimmedKeyword
         guard !trimmed.isEmpty, !sources.isEmpty else { return }
+        isFieldFocused = false
+        isEditingLocalBooks = false
 
         searchTask?.cancel()
         groups = []
@@ -332,43 +622,245 @@ struct GlobalSearchView: View {
         completedCount = 0
         failedCount = 0
         failedOutcomes = []
-        isSearching = true
+        activeKeyword = trimmed
+        let targets = searchSources
+        searchTotal = targets.count
+        pendingSourceUrls = targets.map(\.bookSourceUrl)
         hasSearchedOnce = true
 
         Task {
             try? await env.searchHistoryStore.record(trimmed)
             await reloadHistory()
         }
+        run(targets, keyword: trimmed)
+    }
 
+    /// 继续 after 暂停: searches only the sources that hadn't answered yet, adding to the results
+    /// already on screen.
+    private func resumeSearching() {
+        let pending = Set(pendingSourceUrls)
+        let targets = sources.filter { pending.contains($0.bookSourceUrl) }
+        guard !targets.isEmpty else {
+            pendingSourceUrls = []
+            return
+        }
+        run(targets, keyword: activeKeyword)
+    }
+
+    private func run(_ targets: [BookSource], keyword: String) {
+        searchTask?.cancel()
+        isSearching = true
+        let precise = precisionSearch
         searchTask = Task {
-            let stream = MultiSourceSearchService.search(sources: sources, keyword: trimmed, httpClient: env.httpClient)
+            let stream = MultiSourceSearchService.search(sources: targets, keyword: keyword, httpClient: env.httpClient)
             for await outcome in stream {
                 if Task.isCancelled { break }
-                groups = SearchResultGrouper.merge(outcome.results, into: groups)
+                let results = precise
+                    ? outcome.results.filter { PrecisionSearchFilter.keeps(name: $0.name, author: $0.author, kind: $0.kind, keyword: keyword) }
+                    : outcome.results
+                groups = SearchResultGrouper.merge(results, into: groups)
                 completedCount += 1
+                pendingSourceUrls.removeAll { $0 == outcome.source.bookSourceUrl }
                 if outcome.errorDescription != nil {
                     failedCount += 1
                     failedOutcomes.append(outcome)
                 }
             }
-            // Real bug found comparing against Legado: this tail used to run unconditionally even
-            // when the `for await` loop above exited via the `Task.isCancelled` `break` (not natural
-            // completion) -- `startSearching()` cancelling a still-running `searchTask` to start a
-            // *new* search let the just-cancelled task's own tail fire moments later and stomp
-            // `isSearching` back to `false` while the new search was still actively running,
-            // prematurely ending the "searching…" UI state for a search that hadn't finished.
+            // Real bug found comparing against Legado: this tail used to run even when the loop
+            // above exited via cancellation, stomping `isSearching` for a newer search.
             guard !Task.isCancelled else { return }
             // Ranking only happens once results settle -- re-sorting on every incremental arrival
             // would make rows jump around mid-search, which reads as broken rather than "ranked."
             applyRanking()
+            pendingSourceUrls = []
             isSearching = false
         }
     }
 
+    /// 暂停: stops asking the remaining sources; 继续 picks them up again.
     private func stopSearching() {
         searchTask?.cancel()
         applyRanking()
         isSearching = false
+    }
+}
+
+private enum ScrollAnchor: Hashable {
+    case top, bottom
+}
+
+/// Opening the in-app browser on one of the 搜索网页 engines.
+private struct WebSearchTarget: Hashable, Identifiable {
+    let id = UUID()
+    let engineID: String
+    let query: String
+    let url: URL?
+}
+
+/// One book in the 本地书籍 grid -- a shelf book or an imported local file.
+private struct LocalMatch: Identifiable {
+    let id: String
+    let name: String
+    let coverUrl: String?
+    let subtitle: String
+    let unread: Int?
+    let shelfBook: ShelfBook?
+    let localBook: LocalBook?
+    var isLocal: Bool { localBook != nil }
+}
+
+/// Rounded chip used for the scope, web-engine and relevance rows.
+private struct OptionChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(
+                    isSelected ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: 10)
+                )
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 指定书源: pick groups, or individual sources, for the search -- Legado's `SearchScopeDialog`.
+struct SearchScopePickerView: View {
+    let sources: [BookSource]
+    let onDone: (SearchScope) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode: Mode
+    @State private var selectedGroups: Set<String>
+    @State private var selectedSources: Set<String>
+    @State private var filter = ""
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case groups = "分组", sources = "书源"
+        var id: String { rawValue }
+    }
+
+    init(sources: [BookSource], scope: SearchScope, onDone: @escaping (SearchScope) -> Void) {
+        self.sources = sources
+        self.onDone = onDone
+        switch scope {
+        case .all:
+            _mode = State(initialValue: .groups)
+            _selectedGroups = State(initialValue: [])
+            _selectedSources = State(initialValue: [])
+        case .groups(let names):
+            _mode = State(initialValue: .groups)
+            _selectedGroups = State(initialValue: Set(names))
+            _selectedSources = State(initialValue: [])
+        case .sources(let urls):
+            _mode = State(initialValue: .sources)
+            _selectedGroups = State(initialValue: [])
+            _selectedSources = State(initialValue: Set(urls))
+        }
+    }
+
+    private var groupNames: [String] { SearchScope.allGroupNames(in: sources) }
+
+    private var filteredSources: [BookSource] {
+        let key = filter.trimmingCharacters(in: .whitespaces)
+        guard !key.isEmpty else { return sources }
+        return sources.filter {
+            $0.bookSourceName.localizedCaseInsensitiveContains(key)
+                || ($0.bookSourceGroup?.localizedCaseInsensitiveContains(key) ?? false)
+                || $0.bookSourceUrl.localizedCaseInsensitiveContains(key)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("方式", selection: $mode) {
+                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
+
+                switch mode {
+                case .groups:
+                    if groupNames.isEmpty {
+                        Text("书源都还没有分组，可以改用「书源」逐个选择").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(groupNames, id: \.self) { name in
+                        let count = sources.filter { SearchScope.groupNames(of: $0).contains(name) }.count
+                        checkRow(title: name, detail: "\(count) 个书源", isOn: selectedGroups.contains(name)) {
+                            toggle(name, in: &selectedGroups)
+                        }
+                    }
+                case .sources:
+                    ForEach(filteredSources, id: \.bookSourceUrl) { source in
+                        checkRow(
+                            title: source.bookSourceName, detail: source.bookSourceGroup ?? "",
+                            isOn: selectedSources.contains(source.bookSourceUrl)
+                        ) {
+                            toggle(source.bookSourceUrl, in: &selectedSources)
+                        }
+                    }
+                }
+            }
+            .searchable(text: $filter, placement: .navigationBarDrawer(displayMode: .always), prompt: "筛选书源")
+            .navigationTitle("指定书源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("全部书源") {
+                        onDone(.all)
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("确定") {
+                        onDone(resultScope)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    private var resultScope: SearchScope {
+        switch mode {
+        case .groups:
+            let names = groupNames.filter(selectedGroups.contains)
+            return names.isEmpty ? .all : .groups(names)
+        case .sources:
+            let urls = sources.map(\.bookSourceUrl).filter(selectedSources.contains)
+            return urls.isEmpty ? .all : .sources(urls)
+        }
+    }
+
+    private func toggle(_ value: String, in set: inout Set<String>) {
+        if set.contains(value) { set.remove(value) } else { set.insert(value) }
+    }
+
+    private func checkRow(title: String, detail: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
