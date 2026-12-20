@@ -27,6 +27,9 @@ public enum ContentService {
         nextChapterUrl: String? = nil,
         book: [String: String] = [:]
     ) async throws -> ChapterContent {
+        if source.isWebBook {
+            return try await WebBookService.content(source: source, chapter: chapter, httpClient: httpClient, nextChapterUrl: nextChapterUrl)
+        }
         let rule = source.ruleContent ?? ContentRule()
 
         guard let contentRule = rule.content, !contentRule.isEmpty else {

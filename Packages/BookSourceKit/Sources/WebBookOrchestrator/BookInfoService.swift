@@ -11,6 +11,9 @@ public enum BookInfoService {
         httpClient: HTTPClient,
         book: [String: String] = [:]
     ) async throws -> BookInfo {
+        if source.isWebBook {
+            return try await WebBookService.bookInfo(source: source, bookURL: bookURL, httpClient: httpClient)
+        }
         let rule = source.ruleBookInfo ?? BookInfoRule()
         let response = try await SourceFetcher.fetch(bookURL, source: source, httpClient: httpClient)
         var content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)

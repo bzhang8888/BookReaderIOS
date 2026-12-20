@@ -18,6 +18,9 @@ public enum TocService {
         httpClient: HTTPClient,
         book: [String: String] = [:]
     ) async throws -> [BookChapter] {
+        if source.isWebBook {
+            return try await WebBookService.chapters(source: source, tocURL: tocURL, httpClient: httpClient)
+        }
         let rule = source.ruleToc ?? TocRule()
         var bookFields = book
         bookFields["tocUrl"] = tocURL

@@ -52,6 +52,15 @@ struct ExploreView: View {
                         Image(systemName: "magnifyingglass")
                     }
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    // 浏览器找书: browse any novel site and turn it into a book (网页转书).
+                    NavigationLink {
+                        WebBookBrowserView()
+                    } label: {
+                        Image(systemName: "globe")
+                    }
+                    .accessibilityLabel("浏览器找书")
+                }
                 ToolbarItem(placement: .principal) {
                     sourcePickerMenu
                 }
