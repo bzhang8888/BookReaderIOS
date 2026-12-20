@@ -78,7 +78,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PersistenceTests",
-            dependencies: ["Persistence", "BookSourceModel", "WebBookOrchestrator"]
+            dependencies: ["Persistence", "BookSourceModel", "WebBookOrchestrator", "NetworkClient"]
         ),
         .testTarget(
             name: "AIServiceTests",

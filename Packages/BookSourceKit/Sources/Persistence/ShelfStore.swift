@@ -132,9 +132,16 @@ public actor ShelfStore {
     /// two-arg form, so a successful update-check that found real new chapters bumped the unread
     /// badge but left the shelf row's "最新: …" text showing the old title -- passing the freshly
     /// fetched title through here (only when the caller actually has one) is that missing write path.
-    public func updateTotalChapterCount(bookUrl: String, count: Int, lastChapterTitle: String? = nil) async throws {
+    public func updateTotalChapterCount(
+        bookUrl: String, count: Int, lastChapterTitle: String? = nil, now: Date = Date()
+    ) async throws {
         var books = try await all()
         guard let idx = books.firstIndex(where: { $0.bookUrl == bookUrl }) else { return }
+        // New chapters (not just the first time the count is learned): remember when, for sorting
+        // the shelf by 更新时间.
+        if let old = books[idx].totalChapterCount, count > old {
+            books[idx].latestChapterAt = now
+        }
         books[idx].totalChapterCount = count
         if let lastChapterTitle {
             books[idx].lastChapterTitle = lastChapterTitle

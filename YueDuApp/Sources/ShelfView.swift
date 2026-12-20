@@ -79,6 +79,20 @@ struct ShelfView: View {
     @State private var isShowingAddByUrl = false
     @State private var updatingBookUrls: Set<String> = []
     @State private var updateCheckProgress: (done: Int, total: Int)?
+    /// Short note after an automatic / pull-to-refresh check (the toolbar button keeps its alert).
+    @State private var updateNote: String?
+    @AppStorage(ShelfDisplaySettings.autoRefreshKey) private var autoRefreshOnLaunch = true
+    private static var didAutoCheckThisLaunch = false
+    /// CI's screenshot runs pass one of these launch arguments; a real launch never does.
+    private static var isUITesting: Bool {
+        UserDefaults.standard.object(forKey: "selectedTabIndex") != nil
+            || UserDefaults.standard.string(forKey: "uiTestingScreen") != nil
+    }
+
+    /// How a check reports back: the toolbar button's alert, or a short note at the top.
+    private enum UpdateCheckReport {
+        case alert, note, noteIfUpdated
+    }
 
     /// Sections books by `groups` -- a mix of names assigned by the "自动分组" tag-rule sweep and
     /// ones set manually via the row's "改分组" menu; both write the same field (see `ShelfBook
@@ -145,8 +159,35 @@ struct ShelfView: View {
             }
             .navigationTitle("书架")
             .toolbar { toolbarContent }
-            .task { await reload() }
-            .refreshable { await reload() }
+            .task {
+                await reload()
+                // Legado's 自动刷新: one check per app launch, quietly -- only a note when
+                // something actually updated. Never during CI screenshot runs.
+                guard autoRefreshOnLaunch, !Self.didAutoCheckThisLaunch, !Self.isUITesting else { return }
+                Self.didAutoCheckThisLaunch = true
+                await checkForUpdates(report: .noteIfUpdated)
+            }
+            .refreshable {
+                await reload()
+                // Pulling down also checks for new chapters (in the background -- the toolbar shows
+                // progress, so the pull spinner doesn't sit there for the whole sweep).
+                if !isCheckingUpdates {
+                    Task { await checkForUpdates(report: .note) }
+                }
+            }
+            .overlay(alignment: .top) {
+                if let updateNote {
+                    Text(updateNote)
+                        .font(.caption)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.thinMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+                        .padding(.top, 6)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: updateNote)
             .navigationDestination(isPresented: Binding(
                 get: { detailTarget != nil },
                 set: { if !$0 { detailTarget = nil } }
@@ -913,64 +954,67 @@ struct ShelfView: View {
         await reload()
     }
 
-    /// Re-fetches every shelf book's TOC (skipping any marked `canUpdate == false`) and writes back
-    /// whichever grew a longer chapter count than what's already stored -- mirrors
-    /// `ChangeSourceView.loadChapterCounts`'s verified-safe concurrency pattern: `env.httpClient`
-    /// and the source list are read to locals *before* the task group, since `AppEnvironment` is
-    /// `@MainActor`-isolated and can't be touched from inside a child task's closure.
-    private func checkForUpdates() async {
+    /// Re-fetches shelf books' TOCs (`ShelfUpdateChecker`: skips 停止更新 books and books whose
+    /// source is gone, at most 8 at a time) and writes back each one's chapter count and latest
+    /// chapter as it comes in, so rows update while the sweep is still running.
+    private func checkForUpdates(report: UpdateCheckReport = .alert) async {
+        guard !isCheckingUpdates else { return }
         isCheckingUpdates = true
         defer {
             isCheckingUpdates = false
             updatingBookUrls.removeAll()
             updateCheckProgress = nil
         }
-        let targets = books.filter { $0.canUpdate ?? true }
+        let sources = (try? await env.bookSourceStore.all()) ?? []
+        let targets = ShelfUpdateChecker.checkable(books, sources: sources)
         guard !targets.isEmpty else {
-            updateCheckSummary = "书架是空的，或者所有书都已停止自动更新"
+            if report == .alert { updateCheckSummary = "书架是空的，或者所有书都已停止自动更新" }
             return
         }
-        let httpClient = env.httpClient
-        let sources = (try? await env.bookSourceStore.all()) ?? []
-        var checkedCount = 0
-        var updatedCount = 0
-        let checkable = targets.filter { book in sources.contains { $0.bookSourceUrl == book.bookSourceUrl } }
-        updatingBookUrls = Set(checkable.map(\.bookUrl))
-        updateCheckProgress = (done: 0, total: checkable.count)
-        // Real bug found comparing against Legado: this used to only ever call the two-arg
-        // `updateTotalChapterCount(bookUrl:count:)`, so a successful check that found real new
-        // chapters bumped the unread badge but left the shelf row's "最新: …" text showing the old
-        // title. `chapters?.last?.title` is the same "last item in the freshly fetched TOC" source
-        // every other `lastChapterTitle` write in this app already uses.
-        await withTaskGroup(of: (String, Int?, String?).self) { taskGroup in
-            for book in targets {
-                guard let source = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else { continue }
-                taskGroup.addTask {
-                    let chapters = try? await TocService.fetchChapterList(
-                        source: source, tocURL: book.tocUrl, httpClient: httpClient
-                    )
-                    return (book.bookUrl, chapters?.count, chapters?.last?.title)
-                }
+        updatingBookUrls = Set(targets.map(\.book.bookUrl))
+        updateCheckProgress = (done: 0, total: targets.count)
+        var checked = 0
+        var updatedBooks = 0
+        var newChapters = 0
+        var failed = 0
+        for await outcome in ShelfUpdateChecker.check(books, sources: sources, httpClient: env.httpClient) {
+            checked += 1
+            updatingBookUrls.remove(outcome.bookUrl)
+            updateCheckProgress = (done: checked, total: targets.count)
+            guard let count = outcome.chapterCount else {
+                failed += 1
+                continue
             }
-            for await (bookUrl, count, lastChapterTitle) in taskGroup {
-                checkedCount += 1
-                updatingBookUrls.remove(bookUrl)
-                updateCheckProgress = (done: checkedCount, total: checkable.count)
-                guard let count else { continue }
-                if let book = targets.first(where: { $0.bookUrl == bookUrl }), count > (book.totalChapterCount ?? 0) {
-                    updatedCount += 1
-                }
-                try? await env.shelfStore.updateTotalChapterCount(bookUrl: bookUrl, count: count, lastChapterTitle: lastChapterTitle)
-                // Update the row right away (unread badge / "最新") instead of only after the
-                // whole sweep's final reload, so finished books visibly change as progress moves.
-                if let index = books.firstIndex(where: { $0.bookUrl == bookUrl }) {
-                    books[index].totalChapterCount = count
-                    if let lastChapterTitle { books[index].lastChapterTitle = lastChapterTitle }
-                }
+            if outcome.newChapters > 0 {
+                updatedBooks += 1
+                newChapters += outcome.newChapters
+            }
+            try? await env.shelfStore.updateTotalChapterCount(
+                bookUrl: outcome.bookUrl, count: count, lastChapterTitle: outcome.lastChapterTitle
+            )
+            if let index = books.firstIndex(where: { $0.bookUrl == outcome.bookUrl }) {
+                books[index].totalChapterCount = count
+                if let title = outcome.lastChapterTitle { books[index].lastChapterTitle = title }
             }
         }
         await reload()
-        updateCheckSummary = "检查了 \(checkedCount) 本书，\(updatedCount) 本有更新"
+        let summary = ShelfAutoUpdatePolicy.summary(checked: checked, updatedBooks: updatedBooks, newChapters: newChapters, failed: failed)
+        switch report {
+        case .alert:
+            updateCheckSummary = summary
+        case .note:
+            showUpdateNote(summary)
+        case .noteIfUpdated:
+            if updatedBooks > 0 { showUpdateNote(summary) }
+        }
+    }
+
+    private func showUpdateNote(_ text: String) {
+        updateNote = text
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if updateNote == text { updateNote = nil }
+        }
     }
 
     private func delete(_ toDelete: [ShelfBook]) {
