@@ -45,6 +45,8 @@ struct BookDetailView: View {
     @State private var isShowingGroupPicker = false
     @State private var isShowingEditInfo = false
     @State private var previewChapters: [BookChapter] = []
+    /// Why the toc came back empty, when it failed (shown instead of silently having no chapters).
+    @State private var tocErrorMessage: String?
     @State private var downloadedCount = 0
     @State private var isDownloading = false
     @State private var downloadProgress = 0
@@ -388,6 +390,9 @@ struct BookDetailView: View {
                     if isInShelf, let lastRead = shelfLastReadTitle {
                         infoRow(icon: "clock", text: "上次读到: \(lastRead)")
                     }
+                    if previewChapters.isEmpty, !isLoading, bookInfo != nil {
+                        infoRow(icon: "exclamationmark.triangle", text: tocErrorMessage.map { "目录加载失败：\($0)" } ?? "没有找到章节（书源的目录规则可能已失效）")
+                    }
                     if !previewChapters.isEmpty {
                         infoRow(icon: "list.bullet", text: "共 \(previewChapters.count) 章") {
                             NavigationLink {
@@ -527,6 +532,7 @@ struct BookDetailView: View {
         isLoading = true
         errorMessage = nil
         verificationRequest = nil
+        tocErrorMessage = nil
         do {
             let info = try await BookInfoService.fetchBookInfo(source: source, bookURL: bookUrl, httpClient: env.httpClient)
             bookInfo = info
@@ -552,6 +558,7 @@ struct BookDetailView: View {
                 // The detail page loaded but the toc is behind a challenge: offer the browser.
                 previewChapters = []
                 verificationRequest = HumanVerificationRequest(error: error)
+                if verificationRequest == nil { tocErrorMessage = FriendlyError.message(for: error) }
             }
             if isInShelf {
                 try? await env.shelfStore.updateTotalChapterCount(bookUrl: bookUrl, count: previewChapters.count)

@@ -175,6 +175,16 @@ private struct VerificationWebView: UIViewRepresentable {
             self.onPageState = onPageState
         }
 
+        /// Whether the latest main-frame response was Cloudflare's challenge (`cf-mitigated`).
+        private var lastResponseChallenged = false
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+            if navigationResponse.isForMainFrame, let http = navigationResponse.response as? HTTPURLResponse {
+                lastResponseChallenged = (http.value(forHTTPHeaderField: "cf-mitigated") ?? "").lowercased() == "challenge"
+            }
+            return .allow
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             check(webView)
         }
@@ -197,8 +207,10 @@ private struct VerificationWebView: UIViewRepresentable {
 
         private func check(_ webView: WKWebView) {
             Task { @MainActor in
+                // Passed only once the page has left the challenge -- not as soon as a
+                // cf_clearance appears (Cloudflare writes a provisional one about a second in).
                 let onChallenge = await webView.evaluate(HumanVerification.challengeProbeScript) as? Bool ?? false
-                onPageState(onChallenge)
+                onPageState(onChallenge || lastResponseChallenged)
             }
         }
     }
