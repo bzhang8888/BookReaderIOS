@@ -35,6 +35,34 @@ final class ChapterPageLayoutTests: XCTestCase {
         XCTAssertEqual(page1Chunks[1].text, "Last paragraph")
     }
 
+    /// Page break right after a paragraph's newline -- what TextKit produces most of the time.
+    func testVisibleChunksDropTheEmptyPieceAfterATrailingNewline() {
+        let paragraphs = ["第一段", "第二段", "第三段"]
+        // page 0 = "第一段\n第二段\n" (8 UTF-16 units), page 1 = "第三段"
+        let layout = ChapterPageLayout(paragraphs: paragraphs, pages: [NSRange(location: 0, length: 8), NSRange(location: 8, length: 3)])
+        XCTAssertEqual(layout.chunks(forPage: 0).map(\.text), ["第一段", "第二段", ""])
+        XCTAssertEqual(layout.visibleChunks(forPage: 0).map(\.text), ["第一段", "第二段"])
+        XCTAssertEqual(layout.visibleChunks(forPage: 0).last?.paragraphIndex, 1)
+        // The next page starts a new paragraph, not a continuation.
+        XCTAssertEqual(layout.visibleChunks(forPage: 1).first?.paragraphIndex, 2)
+    }
+
+    func testVisibleChunksDropTheEmptyPieceWhenAPageStartsOnTheNewline() {
+        let paragraphs = ["第一段", "第二段"]
+        // page 0 = "第一段", page 1 = "\n第二段"
+        let layout = ChapterPageLayout(paragraphs: paragraphs, pages: [NSRange(location: 0, length: 3), NSRange(location: 3, length: 4)])
+        XCTAssertEqual(layout.visibleChunks(forPage: 1).map(\.text), ["第二段"])
+        XCTAssertEqual(layout.visibleChunks(forPage: 1).first?.paragraphIndex, 1)
+    }
+
+    func testVisibleChunksKeepBlankParagraphsInsideThePageAndMidParagraphSplits() {
+        let blank = ChapterPageLayout(paragraphs: ["甲", "", "乙"], pages: [NSRange(location: 0, length: 4)])
+        XCTAssertEqual(blank.visibleChunks(forPage: 0).map(\.text), ["甲", "", "乙"])
+        let split = makeMidParagraphSplitLayout()
+        XCTAssertEqual(split.visibleChunks(forPage: 0).map(\.text), ["Hello world", "ABCDE"])
+        XCTAssertEqual(split.visibleChunks(forPage: 1).first?.paragraphIndex, 1)
+    }
+
     func testChunksForOutOfRangePageIndexReturnsEmpty() {
         let layout = makeMidParagraphSplitLayout()
         XCTAssertEqual(layout.chunks(forPage: -1), [])

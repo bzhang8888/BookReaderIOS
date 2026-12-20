@@ -158,7 +158,7 @@ struct PagedChapterReaderView: View {
             pendingTransitionTask = nil
         }
         if isSameChapterReflow, let oldLayout = layout, oldLayout.pages.indices.contains(currentPageIndex) {
-            let anchorParagraph = oldLayout.chunks(forPage: currentPageIndex).first?.paragraphIndex ?? 0
+            let anchorParagraph = oldLayout.visibleChunks(forPage: currentPageIndex).first?.paragraphIndex ?? 0
             currentPageIndex = newLayout.pageIndex(forParagraphIndex: anchorParagraph)
         } else {
             currentPageIndex = initialAnchor == .first ? 0 : max(newLayout.pages.count - 1, 0)
@@ -173,7 +173,7 @@ struct PagedChapterReaderView: View {
     @ViewBuilder
     private func pageContent(_ index: Int, layout: ChapterPageLayout) -> some View {
         VStack(alignment: .leading, spacing: paragraphSpacing) {
-            ForEach(layout.chunks(forPage: index), id: \.paragraphIndex) { chunk in
+            ForEach(layout.visibleChunks(forPage: index), id: \.paragraphIndex) { chunk in
                 styledChunk(chunk)
             }
             Spacer(minLength: 0)

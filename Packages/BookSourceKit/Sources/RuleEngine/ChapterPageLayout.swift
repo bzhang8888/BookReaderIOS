@@ -55,6 +55,27 @@ public struct ChapterPageLayout {
         }
     }
 
+    /// `chunks(forPage:)` minus the empty pieces a page boundary leaves at its edges. TextKit
+    /// usually ends a page right *after* a paragraph's "\n", so splitting that page's text on "\n"
+    /// yields a trailing "" -- drawn, it was an invisible blank line plus a paragraph gap at the
+    /// bottom of every page (the leftover gap between pages in scroll mode), and it made the next
+    /// page's real first paragraph look like a continuation (no indent). Likewise a page that
+    /// starts on the "\n" itself gets a leading "". Blank paragraphs inside the page are kept.
+    public func visibleChunks(forPage pageIndex: Int) -> [Chunk] {
+        var chunks = chunks(forPage: pageIndex)
+        guard pages.indices.contains(pageIndex) else { return chunks }
+        let range = pages[pageIndex]
+        guard range.length > 0 else { return chunks }
+        if chunks.count > 1, chunks.last?.text.isEmpty == true,
+           fullText.character(at: range.location + range.length - 1) == 0x0A {
+            chunks.removeLast()
+        }
+        if chunks.count > 1, chunks.first?.text.isEmpty == true, fullText.character(at: range.location) == 0x0A {
+            chunks.removeFirst()
+        }
+        return chunks
+    }
+
     /// Which page contains the start of the given paragraph -- used to auto-follow read-aloud, or
     /// to jump straight to a full-book search hit's paragraph.
     public func pageIndex(forParagraphIndex paragraphIndex: Int) -> Int {

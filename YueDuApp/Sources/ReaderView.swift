@@ -566,44 +566,7 @@ struct ReaderView: View {
                     }
 
                     if isReadAloudSpeaking {
-                        HStack(spacing: 20) {
-                            Button {
-                                readAloudPreviousParagraph()
-                            } label: {
-                                Image(systemName: "backward.end")
-                            }
-                            Button {
-                                toggleReadAloudPause()
-                            } label: {
-                                Image(systemName: isReadAloudPaused ? "play.fill" : "pause.fill")
-                            }
-                            Button {
-                                readAloudNextParagraph()
-                            } label: {
-                                Image(systemName: "forward.end")
-                            }
-                            Button(role: .destructive) {
-                                stopReadAloud()
-                            } label: {
-                                Image(systemName: "stop.fill")
-                            }
-                            Menu {
-                                if readAloudSleepTimerRemainingSeconds != nil {
-                                    Button("关闭定时", role: .destructive) { cancelReadAloudSleepTimer() }
-                                }
-                                ForEach([15, 30, 45, 60], id: \.self) { minutes in
-                                    Button("\(minutes) 分钟后暂停") { startReadAloudSleepTimer(minutes: minutes) }
-                                }
-                            } label: {
-                                if let remaining = readAloudSleepTimerRemainingSeconds {
-                                    Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
-                                        .font(.caption)
-                                } else {
-                                    Image(systemName: "moon.zzz")
-                                }
-                            }
-                        }
-                        .font(.title3)
+                        readAloudBar
                     }
 
                     // Chapter-progress row -- prev/next chapter text flanking a real draggable
@@ -700,13 +663,22 @@ struct ReaderView: View {
                 // *menu* (brightness/buttons/settings) is fully absent until tapped. Previously
                 // this reader dropped the progress text entirely the moment chrome was hidden, so
                 // there was no way to glance at "where am I" without reopening the whole menu.
-                Text(chapterProgressText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity)
-                    .background(.ultraThinMaterial)
+                VStack(spacing: 8) {
+                    // Real usage feedback: once 听书 started there was no visible way to pause or
+                    // stop it -- the controls only existed inside the (hidden) menu. While reading
+                    // aloud, the player bar now stays on screen with the menu closed too.
+                    if isReadAloudSpeaking {
+                        readAloudBar
+                            .padding(.horizontal, 12)
+                    }
+                    Text(chapterProgressText)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(.ultraThinMaterial)
+                }
             }
         }
         let stage2 = stage1
@@ -1268,8 +1240,84 @@ struct ReaderView: View {
         if isReadAloudSpeaking {
             stopReadAloud()
         } else {
-            beginReadAloud(startIndex: 0)
+            beginReadAloud(startIndex: currentReadingParagraphIndex)
         }
+    }
+
+    /// The first paragraph on screen -- 听 starts there, not at the top of the chapter.
+    private var currentReadingParagraphIndex: Int {
+        if !pageTurnStyle.isPaginated, let pageLayout, pageLayout.pages.indices.contains(currentPageIndexInChapter) {
+            return pageLayout.visibleChunks(forPage: currentPageIndexInChapter).first?.paragraphIndex ?? 0
+        }
+        return 0
+    }
+
+    /// The read-aloud player: what's happening, previous/next paragraph, pause/continue, sleep
+    /// timer, and a clearly labelled 退出朗读. Shown whenever read-aloud is on, menu open or not.
+    private var readAloudBar: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(isReadAloudPaused ? "已暂停" : "正在朗读", systemImage: isReadAloudPaused ? "pause.circle" : "waveform")
+                    .font(.caption.weight(.semibold))
+                Text("第 \(min(readAloudCurrentParagraphIndex + 1, max(paragraphs.count, 1)))/\(paragraphs.count) 段")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 4)
+            Button {
+                readAloudPreviousParagraph()
+            } label: {
+                Image(systemName: "backward.end.fill")
+            }
+            .accessibilityLabel("上一段")
+            Button {
+                toggleReadAloudPause()
+            } label: {
+                Image(systemName: isReadAloudPaused ? "play.fill" : "pause.fill")
+                    .font(.title2)
+            }
+            .accessibilityLabel(isReadAloudPaused ? "继续" : "暂停")
+            Button {
+                readAloudNextParagraph()
+            } label: {
+                Image(systemName: "forward.end.fill")
+            }
+            .accessibilityLabel("下一段")
+            Menu {
+                if readAloudSleepTimerRemainingSeconds != nil {
+                    Button("关闭定时", role: .destructive) { cancelReadAloudSleepTimer() }
+                }
+                ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                    Button("\(minutes) 分钟后暂停") { startReadAloudSleepTimer(minutes: minutes) }
+                }
+            } label: {
+                if let remaining = readAloudSleepTimerRemainingSeconds {
+                    Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
+                        .font(.caption)
+                        .monospacedDigit()
+                } else {
+                    Image(systemName: "moon.zzz")
+                }
+            }
+            .accessibilityLabel("定时")
+            Button {
+                stopReadAloud()
+            } label: {
+                Label("退出", systemImage: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.red.opacity(0.15), in: Capsule())
+                    .foregroundStyle(.red)
+            }
+            .accessibilityLabel("退出朗读")
+        }
+        .font(.body)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
     }
 
     /// Shared by `startOrStopReadAloud` (always paragraph 0) and the long-press paragraph menu's
@@ -2544,8 +2592,8 @@ struct ReaderView: View {
     /// that case (verified by `ChapterPageLayoutTests`'s own mid-paragraph-split fixture).
     @ViewBuilder
     private func pageBlock(_ index: Int, layout: ChapterPageLayout, isCurrentChapter: Bool) -> some View {
-        let chunks = layout.chunks(forPage: index)
-        let previousPageLastParagraphIndex = index > 0 ? layout.chunks(forPage: index - 1).last?.paragraphIndex : nil
+        let chunks = layout.visibleChunks(forPage: index)
+        let previousPageLastParagraphIndex = index > 0 ? layout.visibleChunks(forPage: index - 1).last?.paragraphIndex : nil
         VStack(alignment: .leading, spacing: paragraphSpacing) {
             ForEach(Array(chunks.enumerated()), id: \.offset) { chunkOffset, chunk in
                 let isContinuation = chunkOffset == 0 && chunk.paragraphIndex == previousPageLastParagraphIndex
@@ -2599,8 +2647,8 @@ struct ReaderView: View {
     }
 
     private func nextPageContinuesParagraph(_ index: Int, layout: ChapterPageLayout) -> Bool {
-        guard let last = layout.chunks(forPage: index).last?.paragraphIndex,
-              let next = layout.chunks(forPage: index + 1).first?.paragraphIndex else { return false }
+        guard let last = layout.visibleChunks(forPage: index).last?.paragraphIndex,
+              let next = layout.visibleChunks(forPage: index + 1).first?.paragraphIndex else { return false }
         return last == next
     }
 
@@ -2944,7 +2992,7 @@ struct ReaderView: View {
         if isSameChapterReflow, let oldLayout = pageLayout, oldLayout.pages.indices.contains(currentPageIndexInChapter) {
             // Only a reading-settings slider changed (font/margins/etc), not the chapter -- try to
             // stay on roughly the same paragraph instead of jumping back to page 1.
-            let anchorParagraph = oldLayout.chunks(forPage: currentPageIndexInChapter).first?.paragraphIndex ?? 0
+            let anchorParagraph = oldLayout.visibleChunks(forPage: currentPageIndexInChapter).first?.paragraphIndex ?? 0
             currentPageIndexInChapter = newLayout.pageIndex(forParagraphIndex: anchorParagraph)
         } else {
             // A genuinely new chapter -- `pageAnchor` matters here the same way it does for
@@ -3083,7 +3131,7 @@ struct ReaderView: View {
             }()
             let excerpt: String? = {
                 guard !pageTurnStyle.isPaginated, let pageLayout else { return nil }
-                let chunks = pageLayout.chunks(forPage: currentPageIndexInChapter)
+                let chunks = pageLayout.visibleChunks(forPage: currentPageIndexInChapter)
                 guard let firstNonBlank = chunks.first(where: {
                     !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }) else { return nil }
