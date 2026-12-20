@@ -2,6 +2,7 @@ import SwiftUI
 import BookSourceModel
 import NetworkClient
 import Persistence
+import WebBookOrchestrator
 
 struct RootView: View {
     @EnvironmentObject private var env: AppEnvironment
@@ -48,6 +49,28 @@ struct RootView: View {
     /// Set by the launch-time update check (see `AppUpdateService.automaticCheck`).
     @State private var availableUpdate: AppUpdateInfo?
 
+    // 「用拾光打开」: a file handed over from 文件 / 微信 / 邮件 (see `openFile`).
+    private struct PendingFileImport: Identifiable {
+        let id = UUID()
+        let kind: LegadoImportKind
+        let data: Data
+        let fileName: String
+        let count: Int
+    }
+    private struct PendingBookList: Identifiable {
+        let id = UUID()
+        let text: String
+    }
+    @State private var pendingFileImport: PendingFileImport?
+    @State private var pendingLocalBook: PendingLocalImport?
+    @State private var localBookSplitRules: [TxtSplitRule] = []
+    @State private var localBookTitles: Set<String> = []
+    @State private var localBookImportResult: String?
+    @State private var pendingBookList: PendingBookList?
+    /// A file opened while the app lock was up -- handled once unlocked.
+    @State private var queuedFileURL: URL?
+    @AppStorage(ReaderSettingsKey.localImportCharset) private var localImportCharset: LocalImportCharset = .auto
+
     var body: some View {
         Group {
             if uiTestingScreen == "localReader" {
@@ -66,6 +89,56 @@ struct RootView: View {
         }
         .onOpenURL { url in
             handleIncomingURL(url)
+        }
+        .onChange(of: isLocked) { _, locked in
+            if !locked, let url = queuedFileURL {
+                queuedFileURL = nil
+                Task { await openFile(url) }
+            }
+        }
+        .alert(
+            "导入\(pendingFileImport?.kind.displayName ?? "")？",
+            isPresented: Binding(get: { pendingFileImport != nil }, set: { if !$0 { pendingFileImport = nil } })
+        ) {
+            Button("导入") {
+                if let pending = pendingFileImport {
+                    pendingFileImport = nil
+                    Task {
+                        do {
+                            importResultMessage = try await importPayload(kind: pending.kind, data: pending.data)
+                        } catch {
+                            importResultMessage = "导入失败: \(error)"
+                        }
+                    }
+                }
+            }
+            Button("取消", role: .cancel) { pendingFileImport = nil }
+        } message: {
+            if let pendingFileImport {
+                Text("「\(pendingFileImport.fileName)」里有 \(pendingFileImport.count) 条\(pendingFileImport.kind.displayName)")
+            }
+        }
+        .sheet(item: $pendingLocalBook, onDismiss: {
+            if let result = localBookImportResult {
+                importResultMessage = result
+                localBookImportResult = nil
+            }
+        }) { pending in
+            LocalImportPreviewView(pending: pending, splitRules: localBookSplitRules, existingTitles: localBookTitles) { title, chapters in
+                await saveOpenedLocalBook(title: title, chapters: chapters)
+            }
+        }
+        .sheet(item: $pendingBookList) { list in
+            NavigationStack {
+                ShelfListImportExportView(initialText: list.text)
+                    .navigationTitle("导入书单")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { pendingBookList = nil }
+                        }
+                    }
+            }
         }
         .alert(pendingImportAlertTitle, isPresented: Binding(
             get: { pendingImport != nil },
@@ -171,6 +244,16 @@ struct RootView: View {
     /// the link for after unlock without a lot of extra state, so this keeps it simple: re-tap the
     /// link once you're in.
     private func handleIncomingURL(_ url: URL) {
+        // 「用拾光打开」 hands over a file URL. Unlike a link it's a copy that stays put, so with the
+        // app locked it's kept for after unlocking instead of being dropped.
+        if url.isFileURL {
+            if isLocked {
+                queuedFileURL = url
+            } else {
+                Task { await openFile(url) }
+            }
+            return
+        }
         guard !isLocked else { return }
         guard url.scheme?.lowercased() == "legado", url.host == "import" else { return }
         guard let kind = LegadoImportKind(path: url.path) else { return }
@@ -178,6 +261,82 @@ struct RootView: View {
               let src = components.queryItems?.first(where: { $0.name == "src" })?.value,
               let srcURL = URL(string: src) else { return }
         pendingImport = PendingImport(kind: kind, url: srcURL)
+    }
+
+    /// A file from 文件 / 微信 / 邮件: novels go through the same split-preview as importing from
+    /// 本地书籍, book sources through the pick-what-to-import preview, other Legado JSON through a
+    /// confirmation, a 书单 into the 书单导入 screen.
+    private func openFile(_ url: URL) async {
+        let accessed = url.startAccessingSecurityScopedResource()
+        let data = try? Data(contentsOf: url)
+        if accessed { url.stopAccessingSecurityScopedResource() }
+        // Our own copy in Documents/Inbox -- not needed once read.
+        if url.pathComponents.contains("Inbox") { try? FileManager.default.removeItem(at: url) }
+        let fileName = url.lastPathComponent
+        guard let data, !data.isEmpty else {
+            importResultMessage = "读取不了「\(fileName)」"
+            return
+        }
+        let itemCount: Int = {
+            let root = try? JSONSerialization.jsonObject(with: data)
+            return (root as? [Any])?.count ?? 1
+        }()
+        switch OpenedFileClassifier.classify(fileName: fileName, data: data) {
+        case .localBook(let format):
+            do {
+                let rules = (try? await env.txtSplitRuleStore.enabled()) ?? []
+                let parsed = try await LocalImportParser.parse(
+                    data: data, fileExtension: format, fileTitle: url.deletingPathExtension().lastPathComponent,
+                    splitRules: rules.map(\.pattern),
+                    charset: localImportCharset == .auto ? nil : localImportCharset.charsetIdentifier
+                )
+                guard !parsed.chapters.isEmpty else { throw LocalImportError.emptyFile }
+                localBookSplitRules = rules
+                localBookTitles = Set(((try? await env.localBookStore.all()) ?? []).map(\.title))
+                pendingLocalBook = PendingLocalImport(
+                    title: parsed.title, chapters: parsed.chapters, formatLabel: format.uppercased(), rawText: parsed.rawText
+                )
+            } catch {
+                importResultMessage = "\(fileName)：\(error.localizedDescription)"
+            }
+        case .bookSources:
+            do {
+                let sources = try BookSourceImportDecoder.decode(from: data)
+                let plan = SourceImportPlan(incoming: sources, installed: try await env.bookSourceStore.all())
+                pendingSourceImport = PendingSourceImport(plan: plan)
+            } catch {
+                importResultMessage = "书源解析失败: \(error)"
+            }
+        case .rssSources:
+            pendingFileImport = PendingFileImport(kind: .rssSource, data: data, fileName: fileName, count: itemCount)
+        case .replaceRules:
+            pendingFileImport = PendingFileImport(kind: .replaceRule, data: data, fileName: fileName, count: itemCount)
+        case .dictRules:
+            pendingFileImport = PendingFileImport(kind: .dictRule, data: data, fileName: fileName, count: itemCount)
+        case .txtTocRules:
+            pendingFileImport = PendingFileImport(kind: .txtRule, data: data, fileName: fileName, count: itemCount)
+        case .httpTTS:
+            importResultMessage = "暂时还不能直接导入朗读引擎文件，可以在 我的 → 朗读引擎 里手动添加。"
+        case .bookList:
+            pendingBookList = PendingBookList(text: String(decoding: data, as: UTF8.self))
+        case .unknown:
+            importResultMessage = "拾光打不开「\(fileName)」。支持 TXT / EPUB / PDF 小说，以及 Legado 的书源、订阅源、净化规则、词典规则、分章规则和书单 JSON。"
+        }
+    }
+
+    /// Same title-dedup as `LocalBookListView`: re-opening the same novel updates it in place.
+    private func saveOpenedLocalBook(title: String, chapters split: [TxtChapterSplitter.Chapter]) async {
+        let chapters = split.map { LocalChapter(title: $0.title, text: $0.text) }
+        do {
+            if let existing = try await env.localBookStore.all().first(where: { $0.title == title }) {
+                try await env.localBookStore.replaceContent(id: existing.id, title: title, chapters: chapters)
+            } else {
+                _ = try await env.localBookStore.add(LocalBook(title: title, chapters: chapters))
+            }
+            localBookImportResult = "已导入《\(title)》，共 \(chapters.count) 章。在 书架 右上角菜单 → 本地书籍 里可以找到。"
+        } catch {
+            localBookImportResult = "导入失败: \(error.localizedDescription)"
+        }
     }
 
     private func confirmPendingImport() async {

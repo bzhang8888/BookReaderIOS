@@ -70,6 +70,31 @@ targets:
           - CFBundleURLSchemes:
               - legado
             CFBundleURLName: com.bzhang8888.yuedu
+        # 「用拾光打开」: lets 文件 / 微信 / 邮件 / AirDrop hand over novels (TXT/EPUB/PDF) and Legado
+        # JSON (书源、订阅源、净化规则…). Alternate rank, so 拾光 is offered but never becomes the
+        # default app for every text file. Files arrive as copies (Documents/Inbox), not in place.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 文本小说
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.plain-text
+          - CFBundleTypeName: EPUB 电子书
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - org.idpf.epub-container
+          - CFBundleTypeName: PDF 文档
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.adobe.pdf
+          - CFBundleTypeName: 书源和规则
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.json
+        LSSupportsOpeningDocumentsInPlace: false
         # Declares the outer envelope of orientations the app is allowed to use at all -- without
         # this key present, iOS's actual default behavior for a plain SwiftUI app is portrait-only,
         # which would silently cap `ReaderOrientationLock`'s 横屏/自动旋转/反向横屏 options at

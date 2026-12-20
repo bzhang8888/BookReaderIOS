@@ -24,6 +24,11 @@ struct ShelfListImportExportView: View {
     // button alongside the URL/paste text field -- this view used to only support the latter.
     @State private var isShowingFileImporter = false
 
+    /// `initialText`: a 书单 opened from outside the app (「用拾光打开」), ready to import.
+    init(initialText: String = "") {
+        _inputText = State(initialValue: initialText)
+    }
+
     var body: some View {
         Form {
             Section {
