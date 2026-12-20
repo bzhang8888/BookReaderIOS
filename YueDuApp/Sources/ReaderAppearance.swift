@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreText
+import BookSourceModel
 
 /// Reading font -- the reference app's 「系统」 button in its settings panel. iOS ships a set of
 /// Chinese fonts as free on-demand system downloads (宋体/楷体/圆体/隶书/行楷/魏碑/...); picking one
