@@ -102,6 +102,7 @@ struct ReaderStyleSheet: View {
 struct ReaderMoreSettingsSheet: View {
     @AppStorage(ReaderSettingsKey.keepScreenOn) private var keepScreenOn: Bool = true
     @AppStorage(ReaderSettingsKey.readAloudRate) private var readAloudRate: Double = 0.5
+    @AppStorage(ReaderSettingsKey.readAloudVoiceIdentifier) private var readAloudVoiceIdentifier = ""
     @AppStorage(ReaderSettingsKey.chineseConversion) private var chineseConversion: ChineseConversionMode = .off
     @AppStorage(ReaderSettingsKey.autoScrollInterval) private var autoScrollInterval: Double = 3.0
     @AppStorage(ReaderSettingsKey.volumeKeyPage) private var volumeKeyPageEnabled: Bool = false
@@ -141,6 +142,11 @@ struct ReaderMoreSettingsSheet: View {
                     VStack(alignment: .leading) {
                         Text("语速: \(Int(readAloudRate * 100))%")
                         Slider(value: $readAloudRate, in: 0.1...1.0)
+                    }
+                    NavigationLink {
+                        ReadAloudVoiceSettingsView()
+                    } label: {
+                        LabeledContent("声音与音调", value: SystemVoices.displayName(for: readAloudVoiceIdentifier))
                     }
                     Picker("朗读引擎", selection: $selectedHttpTTSEngineID) {
                         Text("系统朗读").tag("")
