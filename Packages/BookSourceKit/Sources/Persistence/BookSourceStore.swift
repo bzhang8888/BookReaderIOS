@@ -88,44 +88,6 @@ public actor BookSourceStore {
         return result
     }
 
-    // MARK: - 书源管理 batch actions (one write each)
-
-    public func setEnabled(_ urls: Set<String>, enabled: Bool) async throws {
-        try await update(urls) { $0.enabled = enabled }
-    }
-
-    public func setExploreEnabled(_ urls: Set<String>, enabled: Bool) async throws {
-        try await update(urls) { $0.enabledExplore = enabled }
-    }
-
-    public func addGroup(_ group: String, to urls: Set<String>) async throws {
-        try await update(urls) { $0.bookSourceGroup = BookSourceGroups.adding(group, to: $0.bookSourceGroup) }
-    }
-
-    public func removeGroup(_ group: String, from urls: Set<String>) async throws {
-        try await update(urls) { $0.bookSourceGroup = BookSourceGroups.removing(group, from: $0.bookSourceGroup) }
-    }
-
-    /// 置顶 / 置底 in the stored (手动) order.
-    public func move(_ urls: Set<String>, toTop: Bool) async throws {
-        let sources = try await all()
-        try await store.save(BookSourceGroups.moving(urls, toTop: toTop, in: sources))
-    }
-
-    public func remove(_ urls: Set<String>) async throws {
-        var sources = try await all()
-        sources.removeAll { urls.contains($0.bookSourceUrl) }
-        try await store.save(sources)
-    }
-
-    private func update(_ urls: Set<String>, _ change: (inout BookSource) -> Void) async throws {
-        var sources = try await all()
-        for index in sources.indices where urls.contains(sources[index].bookSourceUrl) {
-            change(&sources[index])
-        }
-        try await store.save(sources)
-    }
-
     public func remove(bookSourceUrl: String) async throws {
         var sources = try await all()
         sources.removeAll { $0.bookSourceUrl == bookSourceUrl }

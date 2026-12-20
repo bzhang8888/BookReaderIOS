@@ -208,18 +208,11 @@ final class HttpReadAloudController: NSObject, ObservableObject {
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
-            guard let self, self.isSpeaking else { return .noActionableNowPlayingItem }
-            if self.isPaused { self.togglePause() }
+            self?.togglePause()
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            guard let self, self.isSpeaking else { return .noActionableNowPlayingItem }
-            if !self.isPaused { self.togglePause() }
-            return .success
-        }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            guard let self, self.isSpeaking else { return .noActionableNowPlayingItem }
-            self.togglePause()
+            self?.togglePause()
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in

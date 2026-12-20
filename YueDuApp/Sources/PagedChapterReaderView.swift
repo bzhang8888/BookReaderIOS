@@ -3,7 +3,6 @@ import UIKit
 import BookSourceModel
 import WebBookOrchestrator
 import RuleEngine
-import Persistence
 
 /// Where a freshly (re)paginated chapter should start -- `.last` when the reader arrived here by
 /// paging *backward* past the previous chapter's first page (continuing the reading flow, matching
@@ -61,28 +60,8 @@ struct PagedChapterReaderView: View {
     let onPageChanged: (Int, Int) -> Void
     /// The first paragraph on the page now showing -- lets the reader start 听书 from here.
     var onFirstParagraphChanged: (Int) -> Void = { _ in }
-    /// The reader's configurable 3×3 tap zones (screen coordinates in, what to do out); `nil` keeps
-    /// the fixed left / middle / right layout.
-    var resolveTap: ((CGPoint) -> PagedTapResult)? = nil
-    /// 正文插图: whose headers / which page to download pictures with, where they are on screen
-    /// (for the parent's tap handling), and how to open one full screen from its long-press menu.
-    var imageSource: BookSource? = nil
-    var imageReferer: String? = nil
-    var imageHits: ChapterImageHitRegistry? = nil
-    var onViewImage: ((String) -> Void)? = nil
-    /// This chapter's 划线, placed in `text`.
-    var annotations: [AnchoredAnnotation] = []
-    /// A paragraph's long-press menu: 选择文字 (where 划线 / 写笔记 start) and the 划线 already on it.
-    var onSelectText: ((ChapterPageLayout.Chunk) -> Void)? = nil
-    var onEditAnnotation: ((String) -> Void)? = nil
-    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
-    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
-    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @State private var layout: ChapterPageLayout?
-    /// The page size the current layout was measured for -- a picture is drawn at the height
-    /// pagination reserved for it, which depends on it.
-    @State private var pageSize: CGSize = .zero
     @State private var currentPageIndex: Int = 0
     @State private var transition: PageTransitionState?
     @State private var transitionProgress: CGFloat = 0
@@ -118,8 +97,7 @@ struct PagedChapterReaderView: View {
                             pageBuilder: { index in AnyView(pageContent(index, layout: layout)) },
                             onTapMiddle: onTapMiddle,
                             onRequestPreviousChapter: onRequestPreviousChapter,
-                            onRequestNextChapter: onRequestNextChapter,
-                            resolveTap: resolveTap
+                            onRequestNextChapter: onRequestNextChapter
                         )
                     } else {
                         tapPager(layout: layout, size: contentSize)
@@ -165,7 +143,7 @@ struct PagedChapterReaderView: View {
     }
 
     private func paginationKey(size: CGSize) -> String {
-        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(ReaderFontOption.isInstalled(fontName))-\(fontWeightRaw)-\(letterSpacing)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
+        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(ReaderFontOption.isInstalled(fontName))-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
     }
 
     private func repaginate(size: CGSize) async {
@@ -188,7 +166,6 @@ struct PagedChapterReaderView: View {
         } else {
             currentPageIndex = initialAnchor == .first ? 0 : max(newLayout.pages.count - 1, 0)
         }
-        pageSize = size
         layout = newLayout
         lastPaginatedText = text
         transition = nil
@@ -211,82 +188,17 @@ struct PagedChapterReaderView: View {
 
     @ViewBuilder
     private func styledChunk(_ chunk: ChapterPageLayout.Chunk) -> some View {
-        if let address = ChapterImage.url(in: chunk.text) {
-            imageChunk(address)
-        } else {
-            textChunk(chunk)
-        }
-    }
-
-    /// 仿真 hosts each page in UIKit, where tap points don't line up with SwiftUI's frames, so
-    /// there the picture opens from its long-press menu only.
-    @ViewBuilder
-    private func imageChunk(_ address: String) -> some View {
-        let picture = ChapterImageView(
-            address: address,
-            height: CGFloat(ChapterImage.displayHeight(width: Double(pageSize.width), pageHeight: Double(pageSize.height))),
-            source: imageSource, referer: imageReferer,
-            hits: style == .curl ? nil : imageHits
-        )
-        if let onViewImage {
-            picture.contextMenu {
-                Button {
-                    onViewImage(address)
-                } label: {
-                    Label("查看大图", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-                Button {
-                    UIPasteboard.general.string = RuleURLOptions.parse(address).url
-                } label: {
-                    Label("复制图片链接", systemImage: "link")
-                }
-            }
-        } else {
-            picture
-        }
-    }
-
-    @ViewBuilder
-    private func textChunk(_ chunk: ChapterPageLayout.Chunk) -> some View {
-        let marks = AnnotationAnchor.marks(annotations, inPieceAt: chunk.startOffset, length: (chunk.text as NSString).length)
-        let paragraph = styledText(chunk, marks: marks)
-        if onSelectText != nil || onEditAnnotation != nil {
-            paragraph.contextMenu { textChunkMenu(chunk, marks: marks) }
-        } else {
-            paragraph
-        }
-    }
-
-    @ViewBuilder
-    private func textChunkMenu(_ chunk: ChapterPageLayout.Chunk, marks: [AnnotationMark]) -> some View {
-        if let onSelectText {
-            Button {
-                onSelectText(chunk)
-            } label: {
-                Label("选择文字", systemImage: "selection.pin.in.out")
-            }
-        }
-        if let onEditAnnotation {
-            ForEach(annotations.filter { item in marks.contains { $0.annotationId == item.annotation.id } }, id: \.annotation.id) { item in
-                Button {
-                    onEditAnnotation(item.annotation.id)
-                } label: {
-                    Label("编辑划线：" + String(item.annotation.text.prefix(12)), systemImage: "highlighter")
-                }
-            }
-        }
-    }
-
-    private func styledText(_ chunk: ChapterPageLayout.Chunk, marks: [AnnotationMark]) -> some View {
         let isSpeaking = readAloudParagraphIndex == chunk.paragraphIndex
-        return ReaderParagraphText(
-            prefix: "",
-            segments: HighlightRuleApplier.segments(highlightRules, in: chunk.text),
-            font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
-            color: textColor, lineSpacing: lineSpacing,
-            kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText,
-            marks: marks
-        )
+        let segments = HighlightRuleApplier.segments(highlightRules, in: chunk.text)
+        segments.reduce(Text("")) { partial, segment in
+            if let rule = segment.rule {
+                return partial + Text.highlighted(segment.text, rule: rule)
+            } else {
+                return partial + Text(segment.text).foregroundStyle(textColor)
+            }
+        }
+        .font(ReaderFontOption.font(fontName, size: fontSize))
+        .lineSpacing(lineSpacing)
         .background(isSpeaking ? Color.accentColor.opacity(0.15) : Color.clear)
     }
 
@@ -316,26 +228,15 @@ struct PagedChapterReaderView: View {
         // for these 3 styles in this first pass (see this type's doc comment); only a completed,
         // slop-bounded tap turns a page or toggles chrome.
         .gesture(
-            // Screen coordinates, so the tap-zone grid lines up with the whole screen like it does
-            // in scroll mode.
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            DragGesture(minimumDistance: 0)
                 .onEnded { value in
                     guard hypot(value.translation.width, value.translation.height) <= touchSlop else { return }
-                    handleTap(at: value.location, layout: layout)
+                    handleTap(at: value.location, width: size.width, layout: layout)
                 }
         )
     }
 
-    private func handleTap(at location: CGPoint, layout: ChapterPageLayout) {
-        if let resolveTap {
-            switch resolveTap(location) {
-            case .previousPage: beginTransition(direction: -1, layout: layout)
-            case .nextPage: beginTransition(direction: 1, layout: layout)
-            case .handled: break
-            }
-            return
-        }
-        let width = UIScreen.main.bounds.width
+    private func handleTap(at location: CGPoint, width: CGFloat, layout: ChapterPageLayout) {
         if location.x < width * 0.3 {
             beginTransition(direction: -1, layout: layout)
         } else if location.x > width * 0.7 {
@@ -390,11 +291,4 @@ private struct PageTransitionState: Equatable {
     let fromPage: Int
     let toPage: Int
     let direction: Int
-}
-
-/// What a tap in a 翻页 mode should do, as decided by the reader's tap-zone grid.
-enum PagedTapResult {
-    case previousPage, nextPage
-    /// The reader already did it (menu, 目录, 书签, ...).
-    case handled
 }

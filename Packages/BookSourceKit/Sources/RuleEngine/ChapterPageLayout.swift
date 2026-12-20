@@ -16,9 +16,6 @@ public struct ChapterPageLayout {
         /// the next one.
         public let paragraphIndex: Int
         public let text: String
-        /// Where this chunk starts in the chapter's full text (UTF-16) -- places 划线 (which are
-        /// saved as chapter offsets) on the right part of a paragraph split across pages.
-        public var startOffset: Int = 0
     }
 
     public let pages: [NSRange]
@@ -30,9 +27,6 @@ public struct ChapterPageLayout {
     /// out-of-bounds `NSString.substring(with:)` crash.
     private let fullText: NSString
     private let paragraphStartOffsets: [Int]
-
-    /// The chapter text these pages were measured against.
-    public var chapterText: String { fullText as String }
 
     public init(paragraphs: [String], pages: [NSRange]) {
         self.pages = pages
@@ -56,10 +50,8 @@ public struct ChapterPageLayout {
         guard range.location >= 0, range.location + range.length <= fullText.length else { return [] }
         let pageString = fullText.substring(with: range)
         let startParagraph = paragraphIndex(forCharacterOffset: range.location)
-        var start = range.location
         return pageString.components(separatedBy: "\n").enumerated().map { offset, text in
-            defer { start += (text as NSString).length + 1 }
-            return Chunk(paragraphIndex: startParagraph + offset, text: text, startOffset: start)
+            Chunk(paragraphIndex: startParagraph + offset, text: text)
         }
     }
 

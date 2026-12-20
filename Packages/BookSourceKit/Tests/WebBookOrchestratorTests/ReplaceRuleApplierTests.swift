@@ -174,23 +174,6 @@ final class ReplaceRuleApplierTitleTests: XCTestCase {
         )
     }
 
-    func testDisplayTitlesOnlyWhenATitleRuleApplies() {
-        let contentOnly = ReplaceRule(name: "c", pattern: "广告", replacement: "", isRegex: false, scopeTitle: false, scopeContent: true)
-        let titleRule = ReplaceRule(name: "t", pattern: "（求月票）", replacement: "", isRegex: false, scopeTitle: true, scopeContent: false)
-        let otherBook = ReplaceRule(name: "o", pattern: "第", replacement: "", isRegex: false, scope: "别的书", scopeTitle: true)
-        let titles = ["第一章 开始（求月票）", "第二章 风起"]
-        XCTAssertFalse(ReplaceRuleApplier.hasTitleRules([contentOnly, otherBook], bookName: "这本书", sourceUrl: "https://s.com"))
-        XCTAssertEqual(ReplaceRuleApplier.displayTitles([contentOnly], titles: titles, bookName: "这本书", sourceUrl: "https://s.com"), [])
-        XCTAssertTrue(ReplaceRuleApplier.hasTitleRules([contentOnly, titleRule], bookName: "这本书", sourceUrl: "https://s.com"))
-        XCTAssertEqual(
-            ReplaceRuleApplier.displayTitles([contentOnly, titleRule, otherBook], titles: titles, bookName: "这本书", sourceUrl: "https://s.com"),
-            ["第一章 开始", "第二章 风起"]
-        )
-        var disabled = titleRule
-        disabled.enabled = false
-        XCTAssertFalse(ReplaceRuleApplier.hasTitleRules([disabled], bookName: "这本书", sourceUrl: "https://s.com"))
-    }
-
     func testApplyToTitlesMatchesSingleTitleApply() {
         let rules = [ReplaceRule(name: "a", pattern: #"\s+"#, replacement: " ", scope: "书甲", scopeTitle: true)]
         let titles = ["第一章   开始", "第二章\t继续"]

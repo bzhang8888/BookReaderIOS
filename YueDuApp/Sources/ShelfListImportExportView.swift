@@ -24,11 +24,6 @@ struct ShelfListImportExportView: View {
     // button alongside the URL/paste text field -- this view used to only support the latter.
     @State private var isShowingFileImporter = false
 
-    /// `initialText`: a 书单 opened from outside the app (「用拾光打开」), ready to import.
-    init(initialText: String = "") {
-        _inputText = State(initialValue: initialText)
-    }
-
     var body: some View {
         Form {
             Section {
@@ -94,8 +89,7 @@ struct ShelfListImportExportView: View {
     private func exportShelf() async {
         isExporting = true
         defer { isExporting = false }
-        // A 书单 is for finding the same books elsewhere -- local files can't be found that way.
-        let books = ((try? await env.shelfStore.all()) ?? []).filter { !$0.isLocal }
+        let books = (try? await env.shelfStore.all()) ?? []
         guard !books.isEmpty else { return }
         let entries = books.map { ShelfListEntry(name: $0.name, author: $0.author, intro: $0.intro) }
         let json = ShelfListFormat.encode(entries)

@@ -50,15 +50,6 @@ public actor BookmarkStore {
         try await store.save(bookmarks)
     }
 
-    /// Every bookmark of one book -- for when the book itself is deleted.
-    public func removeAll(bookIdentifier: String) async throws {
-        var bookmarks = try await all()
-        let before = bookmarks.count
-        bookmarks.removeAll { $0.bookIdentifier == bookIdentifier }
-        guard bookmarks.count != before else { return }
-        try await store.save(bookmarks)
-    }
-
     public func remove(id: String) async throws {
         var bookmarks = try await all()
         bookmarks.removeAll { $0.id == id }

@@ -4,7 +4,6 @@ import BookSourceModel
 import RuleEngine
 import Persistence
 import NetworkClient
-import WebBookOrchestrator
 
 struct SourceLibraryView: View {
     @EnvironmentObject private var env: AppEnvironment
@@ -40,26 +39,6 @@ struct SourceLibraryView: View {
     @State private var searchKeyword = ""
     @State private var sortOption: SourceSortOption = .manual
     @State private var sortAscending = true
-    // 多选批量操作 (Legado `book_source_sel.xml`).
-    @State private var isSelecting = false
-    @State private var selectedUrls: Set<String> = []
-    @State private var isShowingBatchGroupPicker = false
-    @State private var isConfirmingBatchDelete = false
-    @State private var exportItems: [Any] = []
-    @State private var isShowingExport = false
-    @State private var batchMessage: String?
-    /// 只看检测失败的 -- sources a 书源检测 marked as failed (see `SourceCheckSummary`).
-    @State private var showOnlyFailed = false
-
-    private var selectedSources: [BookSource] {
-        displayedSources.filter { selectedUrls.contains($0.bookSourceUrl) }
-    }
-
-    /// Groups used by the selected sources (for 移除分组).
-    private var selectedGroupNames: [String] {
-        Array(Set(selectedSources.flatMap { BookSourceGroups.names($0.bookSourceGroup) }))
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
 
     /// Merges group names still in live use across `sources` with ones registered in
     /// `bookSourceGroupStore` but not currently assigned to any source -- same reasoning as
@@ -77,7 +56,6 @@ struct SourceLibraryView: View {
     private var displayedSources: [BookSource] {
         var result = sources
         if let groupFilter { result = result.filter { $0.bookSourceGroup == groupFilter } }
-        if showOnlyFailed { result = result.filter(SourceCheckSummary.isMarkedFailed) }
         let trimmedKeyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKeyword.isEmpty {
             result = result.filter {
@@ -129,27 +107,17 @@ struct SourceLibraryView: View {
                         description: Text("在“…”菜单里的“筛选分组”选“全部”可以清除筛选")
                     )
                 } else {
-                    Text(isSelecting ? "点书源勾选，下面的工具栏可以批量操作" : "点一个书源可以启用/停用它——只有启用的书源才会参与搜索")
+                    Text("点一个书源可以启用/停用它——只有启用的书源才会参与搜索")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 ForEach(displayedSources) { source in
                     sourceRow(source)
                 }
-                .onDelete(perform: isSelecting ? nil : delete)
+                .onDelete(perform: delete)
             }
-            .navigationTitle(isSelecting ? "已选 \(selectedUrls.count) 个" : "书源库")
+            .navigationTitle("书源库")
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(isSelecting ? "完成" : "选择") {
-                        isSelecting.toggle()
-                        if !isSelecting { selectedUrls.removeAll() }
-                    }
-                    .disabled(sources.isEmpty)
-                }
-                if isSelecting {
-                    batchToolbarContent
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         isImporterPresented = true
@@ -240,138 +208,9 @@ struct SourceLibraryView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .sheet(isPresented: $isShowingBatchGroupPicker) {
-                BookSourceGroupPickerView(existingGroups: existingGroupNames) { newGroup in
-                    if let newGroup, !newGroup.isEmpty {
-                        try? await env.bookSourceStore.addGroup(newGroup, to: selectedUrls)
-                        try? await env.bookSourceGroupStore.add(newGroup)
-                        await reload()
-                    }
-                }
-            }
-            .sheet(isPresented: $isShowingExport) {
-                ShareSheet(items: exportItems)
-            }
-            .confirmationDialog(
-                "把选中的 \(selectedUrls.count) 个书源移到回收站？", isPresented: $isConfirmingBatchDelete, titleVisibility: .visible
-            ) {
-                Button("移到回收站", role: .destructive) { Task { await batchDelete() } }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("可以在「…」→「回收站」里恢复。")
-            }
-            .alert("书源", isPresented: Binding(get: { batchMessage != nil }, set: { if !$0 { batchMessage = nil } })) {
-                Button("好") { batchMessage = nil }
-            } message: {
-                Text(batchMessage ?? "")
-            }
             .task { await reload() }
             .refreshable { await reload() }
         }
-    }
-
-    /// Bottom bar while selecting: 全选 / 启用 / 禁用 / 校验 / 更多 (分组、发现、置顶置底、导出、删除).
-    @ToolbarContentBuilder
-    private var batchToolbarContent: some ToolbarContent {
-        ToolbarItemGroup(placement: .bottomBar) {
-            let allShownSelected = !displayedSources.isEmpty && displayedSources.allSatisfy { selectedUrls.contains($0.bookSourceUrl) }
-            Button(allShownSelected ? "全不选" : "全选") {
-                if allShownSelected {
-                    selectedUrls.subtract(displayedSources.map(\.bookSourceUrl))
-                } else {
-                    selectedUrls.formUnion(displayedSources.map(\.bookSourceUrl))
-                }
-            }
-            Spacer()
-            Button("启用") { batch { try await env.bookSourceStore.setEnabled(selectedUrls, enabled: true) } }
-                .disabled(selectedUrls.isEmpty)
-            Button("禁用") { batch { try await env.bookSourceStore.setEnabled(selectedUrls, enabled: false) } }
-                .disabled(selectedUrls.isEmpty)
-            NavigationLink("校验") {
-                SourceCheckView(sources: selectedSources)
-            }
-            .disabled(selectedUrls.isEmpty)
-            Spacer()
-            Menu("更多") {
-                Button("加入分组…", systemImage: "folder.badge.plus") { isShowingBatchGroupPicker = true }
-                if !selectedGroupNames.isEmpty {
-                    Menu("移除分组") {
-                        ForEach(selectedGroupNames, id: \.self) { name in
-                            Button(name) { batch { try await env.bookSourceStore.removeGroup(name, from: selectedUrls) } }
-                        }
-                    }
-                }
-                Divider()
-                Button("启用发现", systemImage: "safari") {
-                    batch { try await env.bookSourceStore.setExploreEnabled(selectedUrls, enabled: true) }
-                }
-                Button("禁用发现", systemImage: "safari") {
-                    batch { try await env.bookSourceStore.setExploreEnabled(selectedUrls, enabled: false) }
-                }
-                Divider()
-                Button("置顶", systemImage: "arrow.up.to.line") {
-                    sortOption = .manual
-                    sortAscending = true
-                    batch { try await env.bookSourceStore.move(selectedUrls, toTop: true) }
-                }
-                Button("置底", systemImage: "arrow.down.to.line") {
-                    sortOption = .manual
-                    sortAscending = true
-                    batch { try await env.bookSourceStore.move(selectedUrls, toTop: false) }
-                }
-                Divider()
-                Button("导出所选（文件）", systemImage: "square.and.arrow.up") { exportSelected() }
-                Button("拷贝所选（JSON）", systemImage: "doc.on.doc") { copySelected() }
-                Divider()
-                Button("移到回收站", systemImage: "trash", role: .destructive) { isConfirmingBatchDelete = true }
-            }
-            .disabled(selectedUrls.isEmpty)
-        }
-    }
-
-    /// Runs a batch store change, then reloads the list.
-    private func batch(_ change: @escaping () async throws -> Void) {
-        Task {
-            do {
-                try await change()
-            } catch {
-                batchMessage = "操作失败：\(error.localizedDescription)"
-            }
-            await reload()
-        }
-    }
-
-    /// Legado-format JSON of the selected sources (an array, same field names Legado uses).
-    private func selectedSourcesJSON() -> Data? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
-        return try? encoder.encode(selectedSources)
-    }
-
-    private func exportSelected() {
-        guard let data = selectedSourcesJSON() else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("书源-\(selectedSources.count)个.json")
-        guard (try? data.write(to: url, options: .atomic)) != nil else { return }
-        exportItems = [url]
-        isShowingExport = true
-    }
-
-    private func copySelected() {
-        guard let data = selectedSourcesJSON() else { return }
-        UIPasteboard.general.string = String(decoding: data, as: UTF8.self)
-        batchMessage = "已拷贝 \(selectedSources.count) 个书源的 JSON，可以粘贴给别人导入。"
-    }
-
-    /// Same as single deletes: into the 回收站, not gone for good.
-    private func batchDelete() async {
-        let doomed = sources.filter { selectedUrls.contains($0.bookSourceUrl) }
-        for source in doomed {
-            try? await env.bookSourceTrashStore.add(source)
-        }
-        try? await env.bookSourceStore.remove(Set(doomed.map(\.bookSourceUrl)))
-        selectedUrls.removeAll()
-        isSelecting = false
-        await reload()
     }
 
     // Broken out of `body`'s `ForEach` into its own `@ViewBuilder` -- same
@@ -382,24 +221,9 @@ struct SourceLibraryView: View {
     @ViewBuilder
     private func sourceRow(_ source: BookSource) -> some View {
         Button {
-            if isSelecting {
-                if selectedUrls.contains(source.bookSourceUrl) {
-                    selectedUrls.remove(source.bookSourceUrl)
-                } else {
-                    selectedUrls.insert(source.bookSourceUrl)
-                }
-            } else {
-                toggleEnabled(source)
-            }
+            toggleEnabled(source)
         } label: {
-            HStack(spacing: 10) {
-                if isSelecting {
-                    Image(systemName: selectedUrls.contains(source.bookSourceUrl) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selectedUrls.contains(source.bookSourceUrl) ? Color.accentColor : Color.secondary)
-                }
-                sourceRowLabel(source)
-            }
-            .contentShape(Rectangle())
+            sourceRowLabel(source)
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .leading) {
@@ -515,7 +339,6 @@ struct SourceLibraryView: View {
         Button("从网址导入") { isShowingURLImport = true }
         Button("订阅列表") { isShowingSubscriptions = true }
         Button("回收站") { isShowingTrash = true }
-        Toggle("只看检测失败的（\(sources.filter(SourceCheckSummary.isMarkedFailed).count)）", isOn: $showOnlyFailed)
         Button("全部启用") { setAllEnabled(true) }.disabled(sources.isEmpty)
         Button("全部停用") { setAllEnabled(false) }.disabled(sources.isEmpty)
         NavigationLink {

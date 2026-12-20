@@ -67,7 +67,7 @@ public enum RssRuleService {
             articles.append(RssArticle(
                 title: title, link: link,
                 pubDate: field(rss.rulePubDate, item),
-                summary: field(rss.ruleDescription, item).map { HTMLTextFormatter.plainText(from: $0) },
+                summary: field(rss.ruleDescription, item).map(HTMLTextFormatter.plainText(from:)),
                 image: field(rss.ruleImage, item).map { URLResolver.resolve($0, against: response.finalURL) }
             ))
         }

@@ -274,7 +274,7 @@ struct ReplaceRuleEditView: View {
                     Toggle("作用于标题", isOn: $scopeTitle)
                     Toggle("作用于内容", isOn: $scopeContent)
                 } footer: {
-                    Text("作用于标题：阅读页显示的章节名（正文顶部、顶栏、朗读）会按规则净化；目录里打开「标题使用净化规则」后也会净化。书签和阅读进度里保存的仍是原标题。")
+                    Text("目前只有\u{201C}作用于内容\u{201D}真正生效——净化章节标题是一个更大的改动（目录、书签、阅读进度里显示的标题都要跟着变），这次还没有做。")
                 }
                 Section {
                     if let seed {

@@ -399,36 +399,3 @@ final class ShelfStoreTests: XCTestCase {
         XCTAssertEqual(decoded.pinnedAt, Date(timeIntervalSince1970: 1_000_000))
     }
 }
-
-final class ShelfBookFromReaderTests: XCTestCase {
-    func testKeepsTheReadingPositionAndChapterInfo() {
-        let now = Date(timeIntervalSince1970: 5_000)
-        let book = ShelfBook.fromReader(
-            bookSourceUrl: "https://s.com", bookUrl: "https://s.com/b/1", tocUrl: "https://s.com/b/1/toc",
-            name: "书", author: "作者", coverUrl: nil, intro: nil,
-            chapterTitles: ["第一章", "第二章", "第三章"], currentChapterIndex: 1, characterOffset: 420, now: now
-        )
-        XCTAssertEqual(book.lastReadChapterIndex, 1)
-        XCTAssertEqual(book.lastReadChapterTitle, "第二章")
-        XCTAssertEqual(book.lastReadCharacterOffset, 420)
-        XCTAssertEqual(book.lastReadAt, now)
-        XCTAssertEqual(book.addedAt, now)
-        XCTAssertEqual(book.totalChapterCount, 3)
-        XCTAssertEqual(book.lastChapterTitle, "第三章")
-    }
-
-    func testOutOfRangeIndexIsClampedAndEmptyTocIsSafe() {
-        let clamped = ShelfBook.fromReader(
-            bookSourceUrl: "s", bookUrl: "b", tocUrl: "t", name: "n", author: nil, coverUrl: nil, intro: nil,
-            chapterTitles: ["一", "二"], currentChapterIndex: 9, characterOffset: -5
-        )
-        XCTAssertEqual(clamped.lastReadChapterIndex, 1)
-        XCTAssertEqual(clamped.lastReadCharacterOffset, 0)
-        let empty = ShelfBook.fromReader(
-            bookSourceUrl: "s", bookUrl: "b", tocUrl: "t", name: "n", author: nil, coverUrl: nil, intro: nil,
-            chapterTitles: [], currentChapterIndex: 0, characterOffset: 0
-        )
-        XCTAssertNil(empty.lastReadChapterIndex)
-        XCTAssertNil(empty.totalChapterCount)
-    }
-}

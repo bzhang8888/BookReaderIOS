@@ -3,8 +3,9 @@ import BookSourceModel
 
 public enum ReplaceRuleApplier {
     /// Which kind of text a call is purifying -- gates on `ReplaceRule.scopeTitle`/`scopeContent`.
-    /// Chapter text uses `.content` (the default); titles go through `applyToTitles` /
-    /// `displayTitles`.
+    /// Every current call site in this app only ever purifies chapter body text, so `.content` is
+    /// both the default and, so far, the only value anything actually passes -- see
+    /// `ReplaceRule.scopeTitle`'s own doc comment for why title purification isn't wired up yet.
     public enum TextKind {
         case title, content
     }
@@ -88,22 +89,6 @@ public enum ReplaceRuleApplier {
             }
             return result
         }
-    }
-
-    /// Whether any enabled rule purifies titles for this book -- lets the reader skip running a
-    /// whole TOC through `applyToTitles` when nothing would change.
-    public static func hasTitleRules(_ rules: [ReplaceRule], bookName: String, sourceUrl: String) -> Bool {
-        rules.contains { rule in
-            rule.enabled && rule.scopeTitle && !rule.pattern.isEmpty && isInScope(rule, bookName: bookName, sourceUrl: sourceUrl)
-        }
-    }
-
-    /// The titles the reader shows (Legado's `getDisplayTitle`): every chapter title through the
-    /// 作用于标题 rules; `[]` when there are none, meaning "show the stored titles as they are".
-    /// Stored titles (bookmarks, reading progress, the TOC's own data) are never changed.
-    public static func displayTitles(_ rules: [ReplaceRule], titles: [String], bookName: String, sourceUrl: String) -> [String] {
-        guard hasTitleRules(rules, bookName: bookName, sourceUrl: sourceUrl) else { return [] }
-        return applyToTitles(rules, titles: titles, bookName: bookName, sourceUrl: sourceUrl)
     }
 
     private static func appliesTo(_ textKind: TextKind, rule: ReplaceRule) -> Bool {

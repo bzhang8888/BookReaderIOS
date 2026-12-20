@@ -140,12 +140,7 @@ final class ReadAloudController: NSObject, ObservableObject {
         }
         let utterance = AVSpeechUtterance(string: paragraphText)
         utterance.rate = rate
-        // 声音与音调 (`ReadAloudVoiceSettingsView`), read per paragraph so a change applies from the
-        // next one without restarting.
-        let defaults = UserDefaults.standard
-        utterance.voice = SystemVoices.voice(for: defaults.string(forKey: ReaderSettingsKey.readAloudVoiceIdentifier) ?? "")
-        let pitch = defaults.object(forKey: ReaderSettingsKey.readAloudPitch) as? Double ?? 1.0
-        utterance.pitchMultiplier = Float(ReadAloudVoiceCatalog.clampedPitch(pitch))
+        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         synthesizer.speak(utterance)
         isSpeaking = true
         isPaused = false
@@ -177,22 +172,12 @@ final class ReadAloudController: NSObject, ObservableObject {
 
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        // 播放 only resumes and 暂停 only pauses -- both used to toggle, so pressing 暂停 twice (or
-        // a headset sending pause to an already paused session) started speech again.
         center.playCommand.addTarget { [weak self] _ in
-            guard let self, self.isSpeaking else { return .noActionableNowPlayingItem }
-            if self.isPaused { self.togglePause() }
+            self?.togglePause()
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            guard let self, self.isSpeaking else { return .noActionableNowPlayingItem }
-            if !self.isPaused { self.togglePause() }
-            return .success
-        }
-        // AirPods / wired-headset play-pause button.
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            guard let self, self.isSpeaking else { return .noActionableNowPlayingItem }
-            self.togglePause()
+            self?.togglePause()
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in

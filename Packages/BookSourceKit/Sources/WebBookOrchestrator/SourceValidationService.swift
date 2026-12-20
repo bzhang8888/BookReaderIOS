@@ -374,36 +374,3 @@ public enum CandidateCheckReport {
         }
     }
 }
-
-/// How a finished 书源检测 sorts the sources, for the "only show failures" filter and the
-/// 一键处理失败书源 actions. Sources stopped by a 人机验证 are kept apart from real failures --
-/// they usually work once verified, so they shouldn't be disabled or deleted with the broken ones.
-public struct SourceCheckSummary: Equatable, Sendable {
-    public var passed: [String] = []
-    public var failed: [String] = []
-    public var needsVerification: [String] = []
-
-    public init(_ outcomes: [SourceValidationOutcome]) {
-        for outcome in outcomes {
-            let url = outcome.source.bookSourceUrl
-            if outcome.isFullyPassing {
-                passed.append(url)
-            } else if outcome.stageResults.contains(where: { !$0.success && $0.verificationURL != nil }) {
-                needsVerification.append(url)
-            } else {
-                failed.append(url)
-            }
-        }
-    }
-
-    /// The comment `SourceCheckView` writes on a source that failed its check; the source list's
-    /// 只看检测失败 filter looks for it.
-    public static let failureCommentPrefix = "// 校验失败: "
-
-    public static func isMarkedFailed(_ source: BookSource) -> Bool {
-        source.bookSourceComment?.hasPrefix(failureCommentPrefix) ?? false
-    }
-
-    /// The group failed sources can be filed into (Legado's 失效).
-    public static let failedGroup = "失效"
-}

@@ -118,7 +118,7 @@ public enum ContentService {
 
     private static func extractPageText(contentRule: String, content: RuleContent, context: RuleEvaluationContext) throws -> [String] {
         try RuleEngine.extractStringList(contentRule, from: content, context: context)
-            .map { looksLikeHTML($0) ? HTMLTextFormatter.plainText(from: $0, baseURL: context.baseURL) : $0 }
+            .map { looksLikeHTML($0) ? HTMLTextFormatter.plainText(from: $0) : $0 }
     }
 
     private static func looksLikeHTML(_ text: String) -> Bool {

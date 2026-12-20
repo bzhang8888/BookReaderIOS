@@ -26,8 +26,6 @@ struct BookOpenerView: View {
     var resumeCharacterOffset: Int = 0
     /// 听书: start reading aloud once the chapter has loaded (text books only).
     var startsReadAloud: Bool = false
-    /// Resuming from the shelf: take over a newer position saved on WebDAV (同步阅读进度).
-    var syncsCloudProgress: Bool = false
 
     var body: some View {
         switch source.bookSourceType {
@@ -45,8 +43,7 @@ struct BookOpenerView: View {
             ReaderView(
                 source: source, bookUrl: bookUrl, tocUrl: tocUrl, chapters: chapters,
                 currentIndex: currentIndex, bookTitle: bookTitle, bookAuthor: bookAuthor,
-                resumeCharacterOffset: resumeCharacterOffset, startsReadAloud: startsReadAloud,
-                syncsCloudProgress: syncsCloudProgress
+                resumeCharacterOffset: resumeCharacterOffset, startsReadAloud: startsReadAloud
             )
         }
     }

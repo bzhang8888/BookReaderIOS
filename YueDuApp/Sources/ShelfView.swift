@@ -3,20 +3,36 @@ import BookSourceModel
 import WebBookOrchestrator
 import Persistence
 
+/// Matches Legado_Max's real `AppConfig.bookshelfSort` options 0/2/3 (its "最近阅读"/"书名"/
+/// "手动" -- this app has no drag-to-reorder shelf yet, so "手动" isn't offered) plus "加入时间"
+/// in place of Legado's "最近更新" (option 1, `latestChapterTime`): this app's `ShelfBook` has no
+/// persisted "when was a new chapter last detected" timestamp (`checkForUpdates`/
+/// `updateTotalChapterCount` only ever store the current count, not when it last changed), so
+/// sorting by that isn't something this data actually supports yet -- `addedAt` is a real stored
+/// field that gives a still-useful "newest additions first" ordering without inventing a field.
+private enum ShelfSortOption: String, CaseIterable, Identifiable {
+    case recentlyRead, name, recentlyAdded
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .recentlyRead: return "最近阅读"
+        case .name: return "书名"
+        case .recentlyAdded: return "加入时间"
+        }
+    }
+}
+
 struct ShelfView: View {
     @EnvironmentObject private var env: AppEnvironment
     @State private var books: [ShelfBook] = []
-    /// `ShelfSort` raw value (same key and raw values as the old three-option sort).
-    @AppStorage("shelf.sortOption") private var sortRaw = ShelfSort.recentlyRead.rawValue
-    private var sortOption: ShelfSort { ShelfSort(stored: sortRaw) }
-    /// 手动排序's drag mode (list only; shows drag handles).
-    @State private var isReordering = false
+    @AppStorage("shelf.sortOption") private var sortOption: ShelfSortOption = .recentlyRead
     @AppStorage(ShelfDisplaySettings.groupModeKey) private var groupMode: ShelfGroupDisplayMode = .sections
     @AppStorage(ShelfDisplaySettings.selectedTabKey) private var selectedTabRaw = ShelfGroupTab.all.rawValue
     @AppStorage(ShelfDisplaySettings.showCoverKey) private var showCover = true
     @AppStorage(ShelfDisplaySettings.showUnreadKey) private var showUnread = true
     @AppStorage(ShelfDisplaySettings.showLatestChapterKey) private var showLatestChapter = true
-    @AppStorage(ShelfDisplaySettings.showProgressKey) private var showProgress = true
     @State private var isShowingDisplaySettings = false
     /// Default-cover pool from the 封面图集 group marked default (see `CoverGalleryGroupStore`).
     @State private var defaultCoverPool: CoverGalleryPicker.Pool?
@@ -63,25 +79,6 @@ struct ShelfView: View {
     @State private var isShowingAddByUrl = false
     @State private var updatingBookUrls: Set<String> = []
     @State private var updateCheckProgress: (done: Int, total: Int)?
-    /// Short note after an automatic / pull-to-refresh check (the toolbar button keeps its alert).
-    @State private var updateNote: String?
-    @AppStorage(ShelfDisplaySettings.autoRefreshKey) private var autoRefreshOnLaunch = true
-    @AppStorage(ShelfDisplaySettings.layoutKey) private var layoutRaw = ShelfLayout.list.rawValue
-    private var layout: ShelfLayout { ShelfLayout(stored: layoutRaw) }
-    private static var didAutoCheckThisLaunch = false
-    /// WebDAV 同步阅读进度: shelf positions saved further on elsewhere are taken over once per launch.
-    private static var didPullProgressThisLaunch = false
-    private static var didSyncLocalThisLaunch = false
-    /// CI's screenshot runs pass one of these launch arguments; a real launch never does.
-    private static var isUITesting: Bool {
-        UserDefaults.standard.object(forKey: "selectedTabIndex") != nil
-            || UserDefaults.standard.string(forKey: "uiTestingScreen") != nil
-    }
-
-    /// How a check reports back: the toolbar button's alert, or a short note at the top.
-    private enum UpdateCheckReport {
-        case alert, note, noteIfUpdated
-    }
 
     /// Sections books by `groups` -- a mix of names assigned by the "自动分组" tag-rule sweep and
     /// ones set manually via the row's "改分组" menu; both write the same field (see `ShelfBook
@@ -140,54 +137,16 @@ struct ShelfView: View {
 
     var body: some View {
         NavigationStack {
-            shelfContainer
+            List {
+                shelfListContent
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if showsTabBar { groupTabBar }
             }
             .navigationTitle("书架")
             .toolbar { toolbarContent }
-            .task {
-                // Local books are shelf entries too (「本地」); bring them in once per launch (and
-                // after imports, see `AppEnvironment.syncLocalShelf`).
-                if !Self.didSyncLocalThisLaunch {
-                    Self.didSyncLocalThisLaunch = true
-                    await env.syncLocalShelf()
-                }
-                await reload()
-                if !Self.didPullProgressThisLaunch, !Self.isUITesting {
-                    Self.didPullProgressThisLaunch = true
-                    Task {
-                        let changed = (try? await ReadingProgressCloud.pullAll(shelfStore: env.shelfStore, httpClient: env.httpClient)) ?? 0
-                        if changed > 0 { await reload() }
-                    }
-                }
-                // Legado's 自动刷新: one check per app launch, quietly -- only a note when
-                // something actually updated. Never during CI screenshot runs.
-                guard autoRefreshOnLaunch, !Self.didAutoCheckThisLaunch, !Self.isUITesting else { return }
-                Self.didAutoCheckThisLaunch = true
-                await checkForUpdates(report: .noteIfUpdated)
-            }
-            .refreshable {
-                await reload()
-                // Pulling down also checks for new chapters (in the background -- the toolbar shows
-                // progress, so the pull spinner doesn't sit there for the whole sweep).
-                if !isCheckingUpdates {
-                    Task { await checkForUpdates(report: .note) }
-                }
-            }
-            .overlay(alignment: .top) {
-                if let updateNote {
-                    Text(updateNote)
-                        .font(.caption)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.thinMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
-                        .padding(.top, 6)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .animation(.easeInOut(duration: 0.25), value: updateNote)
+            .task { await reload() }
+            .refreshable { await reload() }
             .navigationDestination(isPresented: Binding(
                 get: { detailTarget != nil },
                 set: { if !$0 { detailTarget = nil } }
@@ -301,9 +260,7 @@ struct ShelfView: View {
                 }
                 Button("取消", role: .cancel) { deleteTarget = nil }
             } message: {
-                Text(deleteTarget?.isLocal == true
-                    ? "这是本地书，书的文件会一起删除，无法恢复。"
-                    : "删除后无法恢复，阅读进度和分组也会一起丢失。")
+                Text("删除后无法恢复，阅读进度和分组也会一起丢失。")
             }
             .alert("提示", isPresented: Binding(
                 get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } }
@@ -348,7 +305,7 @@ struct ShelfView: View {
                 "书架是空的", systemImage: "books.vertical",
                 description: Text("点右上角搜索图标找一本书，加入书架")
             )
-        } else if groupMode == .sections && hasAnyGroup && !isReordering {
+        } else if groupMode == .sections && hasAnyGroup {
             ForEach(groupedSections, id: \.key) { section in
                 Section(header: Text(section.key)) {
                     ForEach(section.books) { book in
@@ -358,178 +315,15 @@ struct ShelfView: View {
                 }
             }
         } else {
-            let shown = isReordering && groupMode == .sections ? books : visibleBooks
-            if isReordering {
-                Text("按住右边的 ≡ 上下拖动，放到想要的位置。置顶的书始终排在最前面。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            let shown = visibleBooks
             ForEach(shown) { book in
                 bookRow(book)
             }
-            .onDelete(perform: (isSelecting || isReordering) ? nil : { offsets in delete(offsets.map { shown[$0] }) })
-            .onMove(perform: isReordering ? { source, destination in move(shown, from: source, to: destination) } : nil)
+            .onDelete(perform: isSelecting ? nil : { offsets in delete(offsets.map { shown[$0] }) })
             if shown.isEmpty {
                 Text("这个分组里还没有书").foregroundStyle(.secondary)
             }
         }
-    }
-
-    /// 列表 or 网格 (书架显示设置 → 布局).
-    @ViewBuilder
-    private var shelfContainer: some View {
-        if layout.isGrid && !books.isEmpty && !isReordering {
-            ScrollView {
-                shelfGridContent
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-            }
-        } else {
-            List {
-                shelfListContent
-            }
-            .environment(\.editMode, .constant(isReordering ? .active : .inactive))
-        }
-    }
-
-    /// The cover grid: same grouping (分区 / 标签页 / 不分组), selection mode and actions as the
-    /// list, one cover card per book.
-    @ViewBuilder
-    private var shelfGridContent: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: layout.columns)
-        if groupMode == .sections && hasAnyGroup {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 16, pinnedViews: [.sectionHeaders]) {
-                ForEach(groupedSections, id: \.key) { section in
-                    Section {
-                        ForEach(section.books, id: \.bookUrl) { book in
-                            gridCell(book)
-                        }
-                    } header: {
-                        Text(section.key)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
-                            .background(.background)
-                    }
-                }
-            }
-        } else {
-            let shown = visibleBooks
-            if shown.isEmpty {
-                Text("这个分组里还没有书")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 40)
-            } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
-                    ForEach(shown) { book in
-                        gridCell(book)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func gridCell(_ book: ShelfBook) -> some View {
-        if isSelecting {
-            Button {
-                toggleSelection(book)
-            } label: {
-                gridCellContent(book)
-                    .overlay(alignment: .topLeading) {
-                        Image(systemName: selectedBookUrls.contains(book.bookUrl) ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, selectedBookUrls.contains(book.bookUrl) ? Color.accentColor : Color.black.opacity(0.35))
-                            .padding(4)
-                    }
-            }
-            .buttonStyle(.plain)
-        } else {
-            NavigationLink {
-                ShelfBookResumeView(book: book)
-            } label: {
-                gridCellContent(book)
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-                Button {
-                    actionTarget = book
-                } label: {
-                    Label("更多操作", systemImage: "ellipsis.circle")
-                }
-                Button {
-                    detailTarget = book
-                } label: {
-                    Label("详情", systemImage: "info.circle")
-                }
-                Button {
-                    Task { await togglePinned(book) }
-                } label: {
-                    pinLabel(for: book)
-                }
-                if !book.isLocal {
-                    Button {
-                        changeSourceTarget = book
-                    } label: {
-                        Label("换源", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                }
-            }
-        }
-    }
-
-    private func gridCellContent(_ book: ShelfBook) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .topTrailing) {
-                Color.clear
-                    .aspectRatio(3 / 4, contentMode: .fit)
-                    .overlay { coverImage(book) }
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(alignment: .bottomLeading) {
-                        if book.pinnedAt != nil {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.white)
-                                .padding(4)
-                                .background(Color.indigo, in: Circle())
-                                .padding(4)
-                        }
-                    }
-                    .overlay {
-                        if updatingBookUrls.contains(book.bookUrl) {
-                            ProgressView()
-                                .padding(6)
-                                .background(.thinMaterial, in: Circle())
-                        }
-                    }
-                if showUnread, let unread = unreadCount(for: book), unread > 0 {
-                    Text(unread > 99 ? "99+" : "\(unread)")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.red, in: Capsule())
-                        .offset(x: 4, y: -4)
-                }
-            }
-            Text(book.customName ?? book.name)
-                .font(layout.columns >= 5 ? .caption : .footnote)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .foregroundStyle(.primary)
-            if showProgress, let progress = book.readingProgress, let text = book.readingProgressText {
-                progressBar(progress, text: layout.columns >= 5 ? nil : text)
-            }
-            if layout.columns <= 4, let author = book.customAuthor ?? book.author, !author.isEmpty {
-                Text(author)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .contentShape(Rectangle())
     }
 
     /// Legado's bookshelf group `TabLayout`: horizontally scrolling chips above the list.
@@ -567,16 +361,11 @@ struct ShelfView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if isReordering {
-                Button("完成") { isReordering = false }
-                    .fontWeight(.semibold)
-            } else {
-                Button(isSelecting ? "完成" : "选择") {
-                    isSelecting.toggle()
-                    if !isSelecting { selectedBookUrls.removeAll() }
-                }
-                .disabled(books.isEmpty)
+            Button(isSelecting ? "完成" : "选择") {
+                isSelecting.toggle()
+                if !isSelecting { selectedBookUrls.removeAll() }
             }
+            .disabled(books.isEmpty)
         }
         ToolbarItem(placement: .primaryAction) {
             NavigationLink {
@@ -652,9 +441,9 @@ struct ShelfView: View {
                 Label("书架显示设置", systemImage: "slider.horizontal.3")
             }
             Menu {
-                ForEach(ShelfSort.allCases) { option in
+                ForEach(ShelfSortOption.allCases) { option in
                     Button {
-                        sortRaw = option.rawValue
+                        sortOption = option
                         books = sorted(books)
                     } label: {
                         if sortOption == option {
@@ -663,17 +452,6 @@ struct ShelfView: View {
                             Text(option.displayName)
                         }
                     }
-                }
-                if sortOption == .manual {
-                    Divider()
-                    Button {
-                        isSelecting = false
-                        selectedBookUrls.removeAll()
-                        isReordering = true
-                    } label: {
-                        Label("拖动调整顺序", systemImage: "line.3.horizontal")
-                    }
-                    .disabled(books.count < 2)
                 }
             } label: {
                 Label("排序", systemImage: "arrow.up.arrow.down")
@@ -783,14 +561,12 @@ struct ShelfView: View {
                 .buttonStyle(.plain)
             }
             .swipeActions(edge: .leading) {
-                if !book.isLocal {
-                    Button {
-                        changeSourceTarget = book
-                    } label: {
-                        Label("换源", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .tint(.orange)
+                Button {
+                    changeSourceTarget = book
+                } label: {
+                    Label("换源", systemImage: "arrow.triangle.2.circlepath")
                 }
+                .tint(.orange)
                 Button {
                     Task { await togglePinned(book) }
                 } label: {
@@ -823,27 +599,21 @@ struct ShelfView: View {
         .padding(.vertical, 2)
     }
 
-    /// The book's cover, else a default-gallery picture, else a placeholder -- shared by the list
-    /// row thumbnail and the grid card.
-    private func coverImage(_ book: ShelfBook) -> some View {
-        AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
-            if let image = phase.image {
-                image.resizable().aspectRatio(contentMode: .fill)
-            } else if let fallback = defaultCoverPool?.cover(for: book.bookUrl),
-                      (book.coverUrl ?? "").isEmpty || phase.error != nil {
-                // No cover of its own (or it failed to load): Legado's default-cover gallery.
-                LocalImageThumbnail(url: fallback)
-            } else {
-                Rectangle()
-                    .fill(.quaternary)
-                    .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }
-            }
-        }
-    }
-
     private func coverThumbnail(_ book: ShelfBook) -> some View {
         ZStack(alignment: .topTrailing) {
-            coverImage(book)
+            AsyncImage(url: book.coverUrl.flatMap(URL.init(string:))) { phase in
+                if let image = phase.image {
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } else if let fallback = defaultCoverPool?.cover(for: book.bookUrl),
+                          (book.coverUrl ?? "").isEmpty || phase.error != nil {
+                    // No cover of its own (or it failed to load): Legado's default-cover gallery.
+                    LocalImageThumbnail(url: fallback)
+                } else {
+                    Rectangle()
+                        .fill(.quaternary)
+                        .overlay { Image(systemName: "book.closed").foregroundStyle(.secondary) }
+                }
+            }
             .frame(width: 56, height: 78)
             .clipShape(RoundedRectangle(cornerRadius: 4))
 
@@ -886,7 +656,7 @@ struct ShelfView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let sourceName = book.isLocal ? "本地" : sourceNames[book.bookSourceUrl], !sourceName.isEmpty {
+                if let sourceName = sourceNames[book.bookSourceUrl], !sourceName.isEmpty {
                     Text(sourceName)
                         .font(.caption2)
                         .padding(.horizontal, 8)
@@ -905,9 +675,6 @@ struct ShelfView: View {
             if showLatestChapter, let last = book.lastChapterTitle, !last.isEmpty {
                 shelfInfoRow(icon: "text.book.closed", text: "最新: \(last)")
             }
-            if showProgress, let progress = book.readingProgress, let text = book.readingProgressText {
-                progressBar(progress, text: text)
-            }
             // With the cover hidden the unread badge has nowhere to sit, so it moves inline.
             if !showCover, showUnread, let unread = unreadCount(for: book), unread > 0 {
                 shelfInfoRow(icon: "circle.fill", text: "\(unread) 章未读")
@@ -921,23 +688,6 @@ struct ShelfView: View {
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.unitsStyle = .short
         return formatter.localizedString(for: date, relativeTo: Date())
-    }
-
-    /// 阅读进度: a thin bar (chapters read of the total) and, where there's room, the percentage.
-    private func progressBar(_ progress: Double, text: String?) -> some View {
-        HStack(spacing: 6) {
-            ProgressView(value: progress)
-                .progressViewStyle(.linear)
-                .tint(.accentColor)
-            if let text {
-                Text(text)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("阅读进度 " + (text ?? "\(Int(progress * 100))%"))
     }
 
     private func shelfInfoRow(icon: String, text: String) -> some View {
@@ -1012,19 +762,16 @@ struct ShelfView: View {
     /// `groupedSections` buckets from this already-sorted list in order, so pinned books also lead
     /// within each group section, not just in the flat list.
     private func sorted(_ list: [ShelfBook]) -> [ShelfBook] {
-        sortOption.sorted(list)
-    }
-
-    /// 手动排序 drag: the visible books take their new order (other groups' books keep their
-    /// places), saved as each book's `order`.
-    private func move(_ visible: [ShelfBook], from source: IndexSet, to destination: Int) {
-        let newOrder = ShelfSort.reorder(
-            all: books.map(\.bookUrl), visible: visible.map(\.bookUrl), from: source, to: destination
-        )
-        var byUrl = Dictionary(books.map { ($0.bookUrl, $0) }, uniquingKeysWith: { first, _ in first })
-        for (index, url) in newOrder.enumerated() { byUrl[url]?.order = index }
-        books = newOrder.compactMap { byUrl[$0] }
-        Task { try? await env.shelfStore.setManualOrder(newOrder) }
+        let ordered: [ShelfBook]
+        switch sortOption {
+        case .recentlyRead:
+            ordered = list.sorted { ($0.lastReadAt ?? $0.addedAt) > ($1.lastReadAt ?? $1.addedAt) }
+        case .name:
+            ordered = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .recentlyAdded:
+            ordered = list.sorted { $0.addedAt > $1.addedAt }
+        }
+        return ordered.pinnedFirst()
     }
 
     private func runPendingAction() {
@@ -1091,9 +838,6 @@ struct ShelfView: View {
             return
         }
         try? await env.shelfStore.updateProgress(bookUrl: book.bookUrl, chapterIndex: total - 1, chapterTitle: lastTitle, characterOffset: 0)
-        if let id = book.localBookId {
-            try? await env.localBookStore.updateProgress(id: id, chapterIndex: total - 1, characterOffset: 0)
-        }
         await reload()
     }
 
@@ -1169,85 +913,72 @@ struct ShelfView: View {
         await reload()
     }
 
-    /// Re-fetches shelf books' TOCs (`ShelfUpdateChecker`: skips 停止更新 books and books whose
-    /// source is gone, at most 8 at a time) and writes back each one's chapter count and latest
-    /// chapter as it comes in, so rows update while the sweep is still running.
-    private func checkForUpdates(report: UpdateCheckReport = .alert) async {
-        guard !isCheckingUpdates else { return }
+    /// Re-fetches every shelf book's TOC (skipping any marked `canUpdate == false`) and writes back
+    /// whichever grew a longer chapter count than what's already stored -- mirrors
+    /// `ChangeSourceView.loadChapterCounts`'s verified-safe concurrency pattern: `env.httpClient`
+    /// and the source list are read to locals *before* the task group, since `AppEnvironment` is
+    /// `@MainActor`-isolated and can't be touched from inside a child task's closure.
+    private func checkForUpdates() async {
         isCheckingUpdates = true
         defer {
             isCheckingUpdates = false
             updatingBookUrls.removeAll()
             updateCheckProgress = nil
         }
-        let sources = (try? await env.bookSourceStore.all()) ?? []
-        let targets = ShelfUpdateChecker.checkable(books, sources: sources)
+        let targets = books.filter { $0.canUpdate ?? true }
         guard !targets.isEmpty else {
-            if report == .alert { updateCheckSummary = "书架是空的，或者所有书都已停止自动更新" }
+            updateCheckSummary = "书架是空的，或者所有书都已停止自动更新"
             return
         }
-        updatingBookUrls = Set(targets.map(\.book.bookUrl))
-        updateCheckProgress = (done: 0, total: targets.count)
-        var checked = 0
-        var updatedBooks = 0
-        var newChapters = 0
-        var failed = 0
-        for await outcome in ShelfUpdateChecker.check(books, sources: sources, httpClient: env.httpClient) {
-            checked += 1
-            updatingBookUrls.remove(outcome.bookUrl)
-            updateCheckProgress = (done: checked, total: targets.count)
-            guard let count = outcome.chapterCount else {
-                failed += 1
-                continue
+        let httpClient = env.httpClient
+        let sources = (try? await env.bookSourceStore.all()) ?? []
+        var checkedCount = 0
+        var updatedCount = 0
+        let checkable = targets.filter { book in sources.contains { $0.bookSourceUrl == book.bookSourceUrl } }
+        updatingBookUrls = Set(checkable.map(\.bookUrl))
+        updateCheckProgress = (done: 0, total: checkable.count)
+        // Real bug found comparing against Legado: this used to only ever call the two-arg
+        // `updateTotalChapterCount(bookUrl:count:)`, so a successful check that found real new
+        // chapters bumped the unread badge but left the shelf row's "最新: …" text showing the old
+        // title. `chapters?.last?.title` is the same "last item in the freshly fetched TOC" source
+        // every other `lastChapterTitle` write in this app already uses.
+        await withTaskGroup(of: (String, Int?, String?).self) { taskGroup in
+            for book in targets {
+                guard let source = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else { continue }
+                taskGroup.addTask {
+                    let chapters = try? await TocService.fetchChapterList(
+                        source: source, tocURL: book.tocUrl, httpClient: httpClient
+                    )
+                    return (book.bookUrl, chapters?.count, chapters?.last?.title)
+                }
             }
-            if outcome.newChapters > 0 {
-                updatedBooks += 1
-                newChapters += outcome.newChapters
-            }
-            try? await env.shelfStore.updateTotalChapterCount(
-                bookUrl: outcome.bookUrl, count: count, lastChapterTitle: outcome.lastChapterTitle
-            )
-            if let index = books.firstIndex(where: { $0.bookUrl == outcome.bookUrl }) {
-                books[index].totalChapterCount = count
-                if let title = outcome.lastChapterTitle { books[index].lastChapterTitle = title }
+            for await (bookUrl, count, lastChapterTitle) in taskGroup {
+                checkedCount += 1
+                updatingBookUrls.remove(bookUrl)
+                updateCheckProgress = (done: checkedCount, total: checkable.count)
+                guard let count else { continue }
+                if let book = targets.first(where: { $0.bookUrl == bookUrl }), count > (book.totalChapterCount ?? 0) {
+                    updatedCount += 1
+                }
+                try? await env.shelfStore.updateTotalChapterCount(bookUrl: bookUrl, count: count, lastChapterTitle: lastChapterTitle)
+                // Update the row right away (unread badge / "最新") instead of only after the
+                // whole sweep's final reload, so finished books visibly change as progress moves.
+                if let index = books.firstIndex(where: { $0.bookUrl == bookUrl }) {
+                    books[index].totalChapterCount = count
+                    if let lastChapterTitle { books[index].lastChapterTitle = lastChapterTitle }
+                }
             }
         }
         await reload()
-        let summary = ShelfAutoUpdatePolicy.summary(checked: checked, updatedBooks: updatedBooks, newChapters: newChapters, failed: failed)
-        switch report {
-        case .alert:
-            updateCheckSummary = summary
-        case .note:
-            showUpdateNote(summary)
-        case .noteIfUpdated:
-            if updatedBooks > 0 { showUpdateNote(summary) }
-        }
-    }
-
-    private func showUpdateNote(_ text: String) {
-        updateNote = text
-        Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if updateNote == text { updateNote = nil }
-        }
+        updateCheckSummary = "检查了 \(checkedCount) 本书，\(updatedCount) 本有更新"
     }
 
     private func delete(_ toDelete: [ShelfBook]) {
         Task {
-            await removeFromShelf(toDelete)
-            await reload()
-        }
-    }
-
-    /// Removes shelf entries; a 本地 entry takes its local book with it (otherwise the next sync
-    /// would just put it back).
-    private func removeFromShelf(_ toDelete: [ShelfBook]) async {
-        for book in toDelete {
-            try? await env.shelfStore.remove(bookUrl: book.bookUrl)
-            if let id = book.localBookId {
-                try? await env.localBookStore.remove(id: id)
-                try? await env.bookmarkStore.removeAll(bookIdentifier: id)
+            for book in toDelete {
+                try? await env.shelfStore.remove(bookUrl: book.bookUrl)
             }
+            await reload()
         }
     }
 
@@ -1270,7 +1001,9 @@ struct ShelfView: View {
     private func batchDelete() {
         let toDelete = books.filter { selectedBookUrls.contains($0.bookUrl) }
         Task {
-            await removeFromShelf(toDelete)
+            for book in toDelete {
+                try? await env.shelfStore.remove(bookUrl: book.bookUrl)
+            }
             exitSelection()
             await reload()
         }
@@ -1298,13 +1031,6 @@ struct ShelfView: View {
     }
 
     private func exportedFileURL(for book: ShelfBook) async -> URL? {
-        if let id = book.localBookId {
-            guard let local = (try? await env.localBookStore.all())?.first(where: { $0.id == id }) else { return nil }
-            let combined = TxtExporter.combine(bookTitle: local.title, chapters: local.chapters.map { (title: $0.title, text: $0.text) })
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(TxtExporter.sanitizedFileName(local.title)).txt")
-            guard (try? combined.write(to: url, atomically: true, encoding: .utf8)) != nil else { return nil }
-            return url
-        }
         let sources = (try? await env.bookSourceStore.all()) ?? []
         guard let source = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else { return nil }
         guard let chapters = try? await TocService.fetchChapterList(source: source, tocURL: book.tocUrl, httpClient: env.httpClient),
@@ -1356,7 +1082,7 @@ struct ShelfView: View {
             lastReadAt: oldBook.lastReadAt,
             canUpdate: oldBook.canUpdate,
             customName: oldBook.customName, customAuthor: oldBook.customAuthor, customIntro: oldBook.customIntro,
-            pinnedAt: oldBook.pinnedAt, latestChapterAt: oldBook.latestChapterAt, order: oldBook.order
+            pinnedAt: oldBook.pinnedAt
         )
         try? await env.shelfStore.remove(bookUrl: oldBook.bookUrl)
         try? await env.shelfStore.addOrUpdate(newBook)
@@ -1382,8 +1108,7 @@ struct ShelfView: View {
     /// name+author match on `target` and leaves anything less certain alone; the user can still fix
     /// those one at a time afterward.
     private func batchChangeSource(to target: BookSource) async {
-        // 本地 books have no source to change.
-        let targets = books.filter { selectedBookUrls.contains($0.bookUrl) && !$0.isLocal }
+        let targets = books.filter { selectedBookUrls.contains($0.bookUrl) }
         guard !targets.isEmpty else { return }
         isBatchChangingSource = true
         var succeeded = 0
@@ -1430,20 +1155,15 @@ struct ShelfBookResumeView: View {
     @State private var source: BookSource?
     @State private var chapters: [BookChapter] = []
     @State private var errorMessage: String?
-    /// A 本地 shelf entry's book (opened in the local reader instead).
-    @State private var localBook: LocalBook?
 
     var body: some View {
         Group {
-            if let localBook {
-                LocalReaderView(book: localBook)
-            } else if let source, !chapters.isEmpty {
+            if let source, !chapters.isEmpty {
                 BookOpenerView(
                     source: source, bookUrl: book.bookUrl, tocUrl: book.tocUrl, chapters: chapters,
                     currentIndex: resumeIndex, bookTitle: book.name, bookAuthor: book.author,
                     resumeCharacterOffset: book.lastReadChapterIndex == resumeIndex ? book.lastReadCharacterOffset : 0,
-                    startsReadAloud: startsReadAloud,
-                    syncsCloudProgress: true
+                    startsReadAloud: startsReadAloud
                 )
             } else if let errorMessage {
                 ContentUnavailableView("无法打开", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
@@ -1463,14 +1183,6 @@ struct ShelfBookResumeView: View {
     }
 
     private func load() async {
-        if let id = book.localBookId {
-            if let found = (try? await env.localBookStore.all())?.first(where: { $0.id == id }) {
-                localBook = found
-            } else {
-                errorMessage = "这本本地书已经被删除了"
-            }
-            return
-        }
         let sources = (try? await env.bookSourceStore.all()) ?? []
         guard let match = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else {
             errorMessage = "找不到这本书对应的书源，可能已被删除"
@@ -1502,15 +1214,6 @@ struct ShelfBookDetailView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        if book.isLocal {
-            LocalShelfBookInfoView(book: book)
-        } else {
-            onlineBody
-        }
-    }
-
-    @ViewBuilder
-    private var onlineBody: some View {
         Group {
             if let source {
                 BookDetailView(source: source, shelfBook: book)
@@ -1530,38 +1233,5 @@ struct ShelfBookDetailView: View {
         } else {
             errorMessage = "找不到这本书对应的书源，可能已被删除"
         }
-    }
-}
-
-/// 详情 for a 本地 shelf entry: what's known about the file, and a way in.
-struct LocalShelfBookInfoView: View {
-    let book: ShelfBook
-
-    var body: some View {
-        List {
-            Section {
-                LabeledContent("书名", value: book.customName ?? book.name)
-                if let author = book.customAuthor ?? book.author, !author.isEmpty {
-                    LabeledContent("作者", value: author)
-                }
-                LabeledContent("来源", value: "本地导入")
-                if let count = book.totalChapterCount {
-                    LabeledContent("章节", value: "\(count) 章")
-                }
-                if let last = book.lastReadChapterTitle {
-                    LabeledContent("上次读到", value: last)
-                }
-                LabeledContent("加入时间", value: book.addedAt.formatted(date: .abbreviated, time: .omitted))
-            }
-            Section {
-                NavigationLink {
-                    ShelfBookResumeView(book: book)
-                } label: {
-                    Label(book.lastReadChapterIndex == nil ? "开始阅读" : "继续阅读", systemImage: "book")
-                }
-            }
-        }
-        .navigationTitle(book.customName ?? book.name)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

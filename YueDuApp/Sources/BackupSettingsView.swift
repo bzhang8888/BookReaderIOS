@@ -21,7 +21,8 @@ struct BackupSettingsView: View {
     @EnvironmentObject private var env: AppEnvironment
     @AppStorage("webdav.baseURL") private var baseURL: String = ""
     @AppStorage("webdav.username") private var username: String = ""
-    @AppStorage(BackupCategory.enabledKey) private var enabledCategoriesRaw: String = BackupCategory.defaultEnabledRaw
+    @AppStorage("backup.enabledCategories") private var enabledCategoriesRaw: String = BackupCategory.allCases
+        .filter(\.defaultEnabled).map(\.rawValue).joined(separator: ",")
     @State private var password: String = KeychainStore.get("webdav.password") ?? ""
     @State private var statusMessage: String?
     @State private var isWorking = false
@@ -35,19 +36,6 @@ struct BackupSettingsView: View {
     @State private var isShowingLocalExportSheet = false
     @State private var localExportURL: URL?
     @State private var isShowingLocalImporter = false
-    /// The one file picker either restores a 拾光 backup (.json) or imports an Android 「阅读」 one (.zip).
-    @State private var isPickingLegadoBackup = false
-    /// Someone who changed their backup choices before 阅读时长记录 existed has a saved list without
-    /// it; it's switched on for them once, like it is for everyone else.
-    @AppStorage("backup.readingTimeOffered") private var readingTimeOffered = false
-    @AppStorage("backup.offeredCategories") private var offeredCategoriesRaw = ""
-    @AppStorage(ReadingProgressSync.enabledKey) private var syncBookProgress = true
-    @AppStorage(AutoBackup.enabledKey) private var autoBackupEnabled = true
-    @AppStorage(AutoBackup.intervalKey) private var autoBackupInterval = 1
-    @AppStorage(AutoBackup.keepKey) private var autoBackupKeep = 7
-    @AppStorage(AutoBackup.deviceNameKey) private var deviceName = AutoBackup.defaultDeviceName
-    @AppStorage(AutoBackup.folderKey) private var historyFolder = "backups"
-    @AppStorage(AutoBackup.lastKey) private var lastAutoBackup: Double = 0
 
     private var enabledCategories: Set<BackupCategory> {
         Set(enabledCategoriesRaw.split(separator: ",").compactMap { BackupCategory(rawValue: String($0)) })
@@ -66,45 +54,6 @@ struct BackupSettingsView: View {
                     .onChange(of: password) { _, newValue in
                         KeychainStore.set(newValue, forKey: "webdav.password")
                     }
-            }
-
-            Section {
-                Toggle("同步阅读进度", isOn: $syncBookProgress)
-                Button("立即同步书架上的阅读进度") { Task { await pullAllProgress() } }
-                    .disabled(isWorking || baseURL.isEmpty || !syncBookProgress)
-            } header: {
-                Text("阅读进度")
-            } footer: {
-                Text("和 Legado 一样存在这个文件夹的 bookProgress 里：从书架继续阅读时，如果别的设备读得更靠后会自动跳过去；离开阅读页或切到后台时上传当前进度。安卓「阅读」指向同一个文件夹就能互通。")
-            }
-
-            Section {
-                Toggle("自动备份", isOn: $autoBackupEnabled)
-                Picker("间隔", selection: $autoBackupInterval) {
-                    Text("每天").tag(1)
-                    Text("每 3 天").tag(3)
-                    Text("每周").tag(7)
-                }
-                Stepper("保留最近 \(autoBackupKeep) 份", value: $autoBackupKeep, in: 1...30)
-                LabeledContent("设备名称") {
-                    TextField("设备名称", text: $deviceName)
-                        .multilineTextAlignment(.trailing)
-                }
-                LabeledContent("WebDAV 子文件夹") {
-                    TextField("backups", text: $historyFolder)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Button("立即备份一份") { Task { await makeHistoryBackup() } }
-                    .disabled(isWorking || enabledCategories.isEmpty)
-                NavigationLink("从历史备份恢复") {
-                    BackupHistoryView { data in Task { await previewBackup(data) } }
-                }
-            } header: {
-                Text("自动备份与历史")
-            } footer: {
-                Text(lastAutoBackupText + "每份是一个完整的备份文件（和「导出到文件」相同，按上面勾选的内容），存在本机；设置了 WebDAV 时也传到它的子文件夹里。文件名带设备名称，几台设备共用一个文件夹时只清理本机的旧备份。")
             }
 
             Section("备份内容") {
@@ -128,31 +77,12 @@ struct BackupSettingsView: View {
             Section {
                 Button("导出到文件") { Task { await exportToLocalFile() } }
                     .disabled(isWorking || enabledCategories.isEmpty)
-                Button("从文件恢复") {
-                    isPickingLegadoBackup = false
-                    isShowingLocalImporter = true
-                }
+                Button("从文件恢复") { isShowingLocalImporter = true }
                     .disabled(isWorking || enabledCategories.isEmpty)
             } header: {
                 Text("本地文件备份")
             } footer: {
                 Text("不需要 WebDAV 账号：导出成一个 JSON 文件，可以存到\u{201C}文件\u{201D} App、发送给自己，或者用其他方式转移到新设备上再导入。同样先预览再确认写入。")
-            }
-
-            Section {
-                Button("选择备份 ZIP 文件") {
-                    isPickingLegadoBackup = true
-                    isShowingLocalImporter = true
-                }
-                .disabled(isWorking)
-                NavigationLink("从 WebDAV 选择备份包") {
-                    LegadoWebDAVBackupList { data in Task { await importLegadoBackup(data) } }
-                }
-                .disabled(isWorking || baseURL.isEmpty)
-            } header: {
-                Text("从安卓「阅读」迁移")
-            } footer: {
-                Text("导入安卓「阅读」（Legado）备份出来的 backup*.zip：书架（带阅读进度和分组）、书签、书源、净化规则、订阅源、TXT 分章规则、词典规则、朗读引擎和阅读时长。同样先预览再确认写入；安卓上的本地书文件不在备份里，需要另外导入。")
             }
 
             if isWorking {
@@ -188,114 +118,9 @@ struct BackupSettingsView: View {
                 ShareSheet(items: [localExportURL])
             }
         }
-        .fileImporter(isPresented: $isShowingLocalImporter, allowedContentTypes: isPickingLegadoBackup ? [.zip] : [.json]) { result in
-            if isPickingLegadoBackup {
-                Task { await importLegadoBackupFile(result) }
-            } else {
-                Task { await importFromLocalFile(result) }
-            }
+        .fileImporter(isPresented: $isShowingLocalImporter, allowedContentTypes: [.json]) { result in
+            Task { await importFromLocalFile(result) }
         }
-        .onAppear { offerLaterCategories() }
-    }
-
-    /// Categories added after someone may already have saved their choices start out switched on
-    /// for them too -- once each, so turning one off afterwards sticks.
-    private func offerLaterCategories() {
-        var offered = Set(offeredCategoriesRaw.split(separator: ",").map(String.init))
-        if readingTimeOffered { offered.insert(BackupCategory.readingTime.rawValue) }
-        for category in [BackupCategory.readingTime, .annotations] where !offered.contains(category.rawValue) {
-            setCategory(category, enabled: true)
-            offered.insert(category.rawValue)
-        }
-        readingTimeOffered = true
-        offeredCategoriesRaw = offered.sorted().joined(separator: ",")
-    }
-
-    private var lastAutoBackupText: String {
-        guard lastAutoBackup > 0 else { return "还没有备份过。" }
-        return "上次备份：" + Date(timeIntervalSince1970: lastAutoBackup).formatted(date: .abbreviated, time: .shortened) + "。"
-    }
-
-    private func importLegadoBackupFile(_ result: Result<URL, Error>) async {
-        do {
-            let url = try result.get()
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url)
-            await importLegadoBackup(data)
-        } catch {
-            statusMessage = "读取备份包失败: " + FriendlyError.message(for: error)
-        }
-    }
-
-    /// An Android 「阅读」 backup → the same preview-then-confirm restore as a 拾光 backup.
-    private func importLegadoBackup(_ data: Data) async {
-        isWorking = true
-        statusMessage = nil
-        let contents: LegadoBackupContents
-        do {
-            contents = try await Task.detached(priority: .userInitiated) { try LegadoBackupImporter.read(data) }.value
-        } catch LegadoBackupImporter.ImportError.notALegadoBackup {
-            statusMessage = "这不是安卓「阅读」的备份包（里面没有 bookshelf.json、bookSource.json 等文件）"
-            isWorking = false
-            return
-        } catch {
-            statusMessage = "读取备份包失败: " + FriendlyError.message(for: error)
-            isWorking = false
-            return
-        }
-        guard !contents.isEmpty else {
-            statusMessage = "备份包里没有可以导入的内容"
-            isWorking = false
-            return
-        }
-        var bundle = LocalBackupBundle()
-        func list<T>(_ items: [T]) -> [T]? { items.isEmpty ? nil : items }
-        bundle.bookSources = list(contents.bookSources)
-        bundle.shelf = list(contents.shelf)
-        bundle.shelfGroups = list(contents.shelfGroups)
-        bundle.bookmarks = list(contents.bookmarks)
-        bundle.replaceRules = list(contents.replaceRules)
-        bundle.rssSources = list(contents.rssSources)
-        bundle.txtSplitRules = list(contents.txtSplitRules)
-        bundle.dictRules = list(contents.dictRules)
-        bundle.httpTTSEngines = list(contents.httpTTSEngines)
-        bundle.readingTime = list(contents.readingTime)
-        isWorking = false
-        do {
-            await previewBackup(try bundle.encoded())
-        } catch {
-            statusMessage = "读取备份包失败: " + FriendlyError.message(for: error)
-            return
-        }
-        var notes: [String] = []
-        if contents.skippedLocalBooks > 0 { notes.append("\(contents.skippedLocalBooks) 本本地书的文件不在备份里，没有导入") }
-        if contents.skippedBookmarks > 0 { notes.append("\(contents.skippedBookmarks) 个书签对应的书不在书架上，没有导入") }
-        if !notes.isEmpty { statusMessage = notes.joined(separator: "；") }
-    }
-
-    private func makeHistoryBackup() async {
-        isWorking = true
-        statusMessage = nil
-        do {
-            statusMessage = "已备份到" + (try await AutoBackup.backUpNow(env: env))
-        } catch {
-            statusMessage = "备份失败: " + FriendlyError.message(for: error)
-        }
-        isWorking = false
-    }
-
-    /// 同步阅读进度 for the whole shelf at once.
-    private func pullAllProgress() async {
-        isWorking = true
-        statusMessage = nil
-        do {
-            let changed = try await ReadingProgressCloud.pullAll(shelfStore: env.shelfStore, httpClient: env.httpClient)
-            statusMessage = changed > 0 ? "已从云端更新 \(changed) 本书的阅读进度" : "书架上的阅读进度都已是最新"
-        } catch {
-            statusMessage = "同步阅读进度失败: " + FriendlyError.message(for: error)
-        }
-        isWorking = false
     }
 
     private func setCategory(_ category: BackupCategory, enabled: Bool) {
@@ -410,16 +235,6 @@ struct BackupSettingsView: View {
                 let items = try await env.rssFavoriteStore.all()
                 try await client.upload(path: BackupCategory.rssFavorites.fileName, content: try jsonString(items, encoder))
                 summary.append("RSS 收藏 \(items.count)")
-            }
-            if categories.contains(.readingTime) {
-                let items = try await env.readingTimeStore.all()
-                try await client.upload(path: BackupCategory.readingTime.fileName, content: try jsonString(items, encoder))
-                summary.append("阅读时长 \(items.count) 条")
-            }
-            if categories.contains(.annotations) {
-                let items = try await env.annotationStore.all()
-                try await client.upload(path: BackupCategory.annotations.fileName, content: try jsonString(items, encoder))
-                summary.append("划线 \(items.count) 条")
             }
 
             statusMessage = "备份完成：" + summary.joined(separator: "，")
@@ -630,28 +445,6 @@ struct BackupSettingsView: View {
                     diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .appendDedup)
                 ))
             }
-            // A backup made before 阅读时长记录 existed has no such file -- skipped, not a failure.
-            if categories.contains(.readingTime),
-               let text = try? await client.download(path: BackupCategory.readingTime.fileName),
-               let items = try? decoder.decode([ReadingTimeEntry].self, from: Data(text.utf8)) {
-                plan.readingTime = items
-                let localIds = Set(try await env.readingTimeStore.all().map(\.id))
-                previews.append(RestoreCategoryPreview(
-                    category: .readingTime, remoteCount: items.count,
-                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
-                ))
-            }
-
-            if categories.contains(.annotations),
-               let text = try? await client.download(path: BackupCategory.annotations.fileName),
-               let items = try? decoder.decode([TextAnnotation].self, from: Data(text.utf8)) {
-                plan.annotations = items
-                let localIds = Set(try await env.annotationStore.all().map(\.id))
-                previews.append(RestoreCategoryPreview(
-                    category: .annotations, remoteCount: items.count,
-                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
-                ))
-            }
 
             plan.previews = previews
             pendingRestore = plan
@@ -670,7 +463,29 @@ struct BackupSettingsView: View {
         isWorking = true
         statusMessage = nil
         do {
-            let data = try await LocalBackupBundle.make(env: env, categories: enabledCategories).encoded()
+            let categories = enabledCategories
+            var bundle = LocalBackupBundle()
+            if categories.contains(.bookSources) { bundle.bookSources = try await env.bookSourceStore.all() }
+            if categories.contains(.shelf) { bundle.shelf = try await env.shelfStore.all() }
+            if categories.contains(.replaceRules) { bundle.replaceRules = try await env.replaceRuleStore.all() }
+            if categories.contains(.highlightRules) { bundle.highlightRules = try await env.highlightRuleStore.all() }
+            if categories.contains(.tagGroupRules) { bundle.tagGroupRules = try await env.tagGroupRuleStore.all() }
+            if categories.contains(.txtSplitRules) { bundle.txtSplitRules = try await env.txtSplitRuleStore.all() }
+            if categories.contains(.rssSources) { bundle.rssSources = try await env.rssSourceStore.all() }
+            if categories.contains(.bookmarks) { bundle.bookmarks = try await env.bookmarkStore.all() }
+            if categories.contains(.localBooks) { bundle.localBooks = try await env.localBookStore.all() }
+            if categories.contains(.aiProviders) { bundle.aiProviders = try await env.aiProviderStore.all() }
+            if categories.contains(.dictRules) { bundle.dictRules = try await env.dictRuleStore.all() }
+            if categories.contains(.webSearchEngines) { bundle.webSearchEngines = try await env.webSearchEngineStore.all() }
+            if categories.contains(.httpTTSEngines) { bundle.httpTTSEngines = try await env.httpTTSEngineStore.all() }
+            if categories.contains(.coverGallery) { bundle.coverGallery = try await env.coverGalleryStore.all() }
+            if categories.contains(.coverGalleryGroups) { bundle.coverGalleryGroups = try await env.coverGalleryGroupStore.exportBackup() }
+            if categories.contains(.shelfGroups) { bundle.shelfGroups = try await env.shelfGroupStore.all() }
+            if categories.contains(.rssFavorites) { bundle.rssFavorites = try await env.rssFavoriteStore.all() }
+
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let data = try encoder.encode(bundle)
 
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyyMMdd-HHmmss"
@@ -693,25 +508,16 @@ struct BackupSettingsView: View {
     /// exact same `pendingRestore`/`RestorePreviewSheet`/`applyRestore` the WebDAV path uses --
     /// nothing about confirming or writing the restore differs based on where the plan came from.
     private func importFromLocalFile(_ result: Result<URL, Error>) async {
-        let data: Data
+        isWorking = true
+        statusMessage = nil
         do {
             let url = try result.get()
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            data = try Data(contentsOf: url)
-        } catch {
-            statusMessage = "导入失败: " + FriendlyError.message(for: error)
-            return
-        }
-        await previewBackup(data)
-    }
-
-    /// One whole-backup file (导出到文件 / 历史备份) → the same preview-then-confirm restore.
-    private func previewBackup(_ data: Data) async {
-        isWorking = true
-        statusMessage = nil
-        do {
-            let bundle = try LocalBackupBundle.decode(data)
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let bundle = try decoder.decode(LocalBackupBundle.self, from: data)
 
             var plan = RestorePlan()
             var previews: [RestoreCategoryPreview] = []
@@ -852,23 +658,6 @@ struct BackupSettingsView: View {
                     diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .appendDedup)
                 ))
             }
-            if let items = bundle.readingTime {
-                plan.readingTime = items
-                let localIds = Set(try await env.readingTimeStore.all().map(\.id))
-                previews.append(RestoreCategoryPreview(
-                    category: .readingTime, remoteCount: items.count,
-                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
-                ))
-            }
-
-            if let items = bundle.annotations {
-                plan.annotations = items
-                let localIds = Set(try await env.annotationStore.all().map(\.id))
-                previews.append(RestoreCategoryPreview(
-                    category: .annotations, remoteCount: items.count,
-                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
-                ))
-            }
 
             plan.previews = previews
             pendingRestore = plan
@@ -969,16 +758,6 @@ struct BackupSettingsView: View {
                 for item in items { try await env.rssFavoriteStore.add(item) }
                 summary.append("RSS 收藏 \(items.count)")
             }
-            if let items = plan.readingTime {
-                // Per day and book the larger count wins, so restoring twice never doubles it.
-                try await env.readingTimeStore.merge(items)
-                summary.append("阅读时长 \(items.count) 条")
-            }
-            if let items = plan.annotations {
-                // New ones are added; ones already here keep whichever was edited last.
-                try await env.annotationStore.merge(items)
-                summary.append("划线 \(items.count) 条")
-            }
 
             statusMessage = "恢复完成：" + summary.joined(separator: "，")
         } catch {
@@ -999,7 +778,7 @@ struct BackupSettingsView: View {
 /// binary/asset data in any of these categories (local book *content* stays in `LocalBook` as plain
 /// text, no separate cover/font files to bundle), so a single JSON object is already the whole
 /// backup, not an approximation of one.
-struct LocalBackupBundle: Codable {
+private struct LocalBackupBundle: Codable {
     var bookSources: [BookSource]?
     var shelf: [ShelfBook]?
     var replaceRules: [ReplaceRule]?
@@ -1017,47 +796,6 @@ struct LocalBackupBundle: Codable {
     var shelfGroups: [String]?
     var rssFavorites: [RssFavoriteArticle]?
     var coverGalleryGroups: CoverGalleryGroupStore.Backup?
-    var readingTime: [ReadingTimeEntry]?
-    var annotations: [TextAnnotation]?
-}
-
-extension LocalBackupBundle {
-    /// Every selected category, read from the stores (导出到文件 and 自动备份 alike).
-    static func make(env: AppEnvironment, categories: Set<BackupCategory>) async throws -> LocalBackupBundle {
-        var bundle = LocalBackupBundle()
-        if categories.contains(.bookSources) { bundle.bookSources = try await env.bookSourceStore.all() }
-        if categories.contains(.shelf) { bundle.shelf = try await env.shelfStore.all() }
-        if categories.contains(.replaceRules) { bundle.replaceRules = try await env.replaceRuleStore.all() }
-        if categories.contains(.highlightRules) { bundle.highlightRules = try await env.highlightRuleStore.all() }
-        if categories.contains(.tagGroupRules) { bundle.tagGroupRules = try await env.tagGroupRuleStore.all() }
-        if categories.contains(.txtSplitRules) { bundle.txtSplitRules = try await env.txtSplitRuleStore.all() }
-        if categories.contains(.rssSources) { bundle.rssSources = try await env.rssSourceStore.all() }
-        if categories.contains(.bookmarks) { bundle.bookmarks = try await env.bookmarkStore.all() }
-        if categories.contains(.localBooks) { bundle.localBooks = try await env.localBookStore.all() }
-        if categories.contains(.aiProviders) { bundle.aiProviders = try await env.aiProviderStore.all() }
-        if categories.contains(.dictRules) { bundle.dictRules = try await env.dictRuleStore.all() }
-        if categories.contains(.webSearchEngines) { bundle.webSearchEngines = try await env.webSearchEngineStore.all() }
-        if categories.contains(.httpTTSEngines) { bundle.httpTTSEngines = try await env.httpTTSEngineStore.all() }
-        if categories.contains(.coverGallery) { bundle.coverGallery = try await env.coverGalleryStore.all() }
-        if categories.contains(.coverGalleryGroups) { bundle.coverGalleryGroups = try await env.coverGalleryGroupStore.exportBackup() }
-        if categories.contains(.shelfGroups) { bundle.shelfGroups = try await env.shelfGroupStore.all() }
-        if categories.contains(.rssFavorites) { bundle.rssFavorites = try await env.rssFavoriteStore.all() }
-        if categories.contains(.readingTime) { bundle.readingTime = try await env.readingTimeStore.all() }
-        if categories.contains(.annotations) { bundle.annotations = try await env.annotationStore.all() }
-        return bundle
-    }
-
-    func encoded() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(self)
-    }
-
-    static func decode(_ data: Data) throws -> LocalBackupBundle {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(LocalBackupBundle.self, from: data)
-    }
 }
 
 private struct RestorePlan: Identifiable {
@@ -1079,8 +817,6 @@ private struct RestorePlan: Identifiable {
     var shelfGroups: [String]?
     var rssFavorites: [RssFavoriteArticle]?
     var coverGalleryGroups: CoverGalleryGroupStore.Backup?
-    var readingTime: [ReadingTimeEntry]?
-    var annotations: [TextAnnotation]?
     var previews: [RestoreCategoryPreview] = []
 }
 

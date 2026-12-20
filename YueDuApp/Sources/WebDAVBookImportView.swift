@@ -132,7 +132,6 @@ struct WebDAVBookImportView: View {
                 try await env.localBookStore.replaceContent(id: existing.id, title: parsed.title, chapters: chapters)
             } else {
                 try await env.localBookStore.add(LocalBook(title: parsed.title, chapters: chapters))
-                await env.syncLocalShelf()
             }
             importResult = "已导入「\(parsed.title)」，共 \(chapters.count) 章"
         } catch {

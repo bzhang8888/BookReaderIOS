@@ -46,9 +46,6 @@ struct LocalReaderView: View {
 
     @AppStorage(ReaderSettingsKey.fontSize) private var fontSize: Double = 18
     @AppStorage(ReaderSettingsKey.fontName) private var fontName: String = ""
-    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
-    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
-    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
     @AppStorage(ReaderSettingsKey.lineSpacing) private var lineSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.paragraphSpacing) private var paragraphSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.theme) private var theme: ReaderTheme = .day
@@ -85,9 +82,6 @@ struct LocalReaderView: View {
     @State private var pendingResumeCharacterOffset: Int?
     @State private var pendingScrollToParagraph: Int?
     @State private var currentTopParagraphIndex = 0
-    /// 阅读时长 (see `ReaderView.readingTime`).
-    @State private var readingTime = ReadingTimeSession()
-    @Environment(\.scenePhase) private var scenePhase
     /// Top visible row id reported by `scrollPosition(id:)` (paragraph index, -1 = chapter heading).
     @State private var scrolledParagraphID: Int?
 
@@ -128,12 +122,6 @@ struct LocalReaderView: View {
     }
 
     private var chapter: LocalChapter { book.chapters[currentIndex] }
-    /// Chapter titles as shown, with 作用于标题 purification rules applied (empty = none apply).
-    @State private var displayTitles: [String] = []
-    private var displayedChapterTitle: String {
-        displayTitles.indices.contains(currentIndex) && displayTitles.count == book.chapters.count
-            ? displayTitles[currentIndex] : chapter.title
-    }
     private var paragraphs: [String] { purifiedText.components(separatedBy: "\n") }
     @State private var purifiedText: String = ""
 
@@ -157,19 +145,6 @@ struct LocalReaderView: View {
                 return partial + Text(segment.text).foregroundStyle(theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)))
             }
         }
-    }
-
-    /// Same paragraph rendering as the online reader (`ReaderParagraphText`: 首行缩进, highlight
-    /// rules, 字距, 字重, 两端对齐).
-    private func paragraphView(_ paragraph: String) -> some View {
-        let normalized = String(paragraph.drop(while: \.isWhitespace))
-        return ReaderParagraphText(
-            prefix: paragraphIndent > 0 ? String(repeating: "　", count: paragraphIndent) : "",
-            segments: HighlightRuleApplier.segments(highlightRules, in: normalized),
-            font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
-            color: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
-            lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
-        )
     }
 
     private func indentedText(_ paragraph: String) -> Text {
@@ -329,10 +304,7 @@ struct LocalReaderView: View {
                     onTapMiddle: {},
                     onRequestPreviousChapter: { goTo(currentIndex - 1, anchor: .last) },
                     onRequestNextChapter: { goTo(currentIndex + 1) },
-                    onPageChanged: { current, total in
-                        pagedPageProgress = (current, total)
-                        if scenePhase == .active { readingTime.activity() }
-                    }
+                    onPageChanged: { current, total in pagedPageProgress = (current, total) }
                 )
             } else {
         // `LazyVStack` + `scrollPosition(id:)` (Apple's "Creating performant scrollable stacks"
@@ -344,11 +316,13 @@ struct LocalReaderView: View {
         // paragraph id only when it actually changes.
         ScrollView {
             LazyVStack(alignment: .leading, spacing: paragraphSpacing) {
-                chapterHeading(displayedChapterTitle)
+                chapterHeading(chapter.title)
                     .id(-1)
 
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
-                    paragraphView(paragraph)
+                    indentedText(paragraph)
+                        .font(ReaderFontOption.font(fontName, size: fontSize))
+                        .lineSpacing(lineSpacing)
                         .padding(.horizontal, 4)
                         // See `ReaderView.pageBlock`'s matching `.contextMenu` doc comment -- same
                         // custom long-press menu, replacing the plain system Copy/Look Up/Share menu
@@ -367,7 +341,6 @@ struct LocalReaderView: View {
         .onChange(of: scrolledParagraphID) { _, newValue in
             // -1 is the chapter heading; treat it as the first paragraph.
             if let newValue { currentTopParagraphIndex = max(newValue, 0) }
-            if scenePhase == .active { readingTime.activity() }
         }
             }
         }
@@ -385,18 +358,7 @@ struct LocalReaderView: View {
                     .allowsHitTesting(false)
             }
         }
-        .onReceive(scheduleTimer) {
-            scheduleTick = $0
-            saveReadingProgress()
-            readingTime.save(to: env.readingTimeStore, bookName: book.title, author: "")
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                readingTime.activity()
-            } else {
-                readingTime.save(to: env.readingTimeStore, bookName: book.title, author: "", pause: true)
-            }
-        }
+        .onReceive(scheduleTimer) { scheduleTick = $0; saveReadingProgress() }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
                 // Toggled by the "亮度" icon below, matching `ReaderView`'s equivalent (and the
@@ -479,7 +441,7 @@ struct LocalReaderView: View {
             .padding()
             .background(.bar)
         }
-        .navigationTitle(displayedChapterTitle)
+        .navigationTitle(chapter.title)
         .navigationBarTitleDisplayMode(.inline)
         // Matches `ReaderView`'s same fix -- without this, the main app's 书架/发现/订阅/我的 tab
         // bar stayed visible underneath this reader's own bottom chrome.
@@ -611,7 +573,6 @@ struct LocalReaderView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = keepScreenOn
             startVolumeButtonPagingIfEnabled(proxy: scrollProxy)
-            readingTime.activity()
             OrientationLock.mask = screenOrientationLock.mask
             OrientationLock.applyToActiveScene()
         }
@@ -619,7 +580,6 @@ struct LocalReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             volumeButtonController.stop()
             saveReadingProgress()
-            readingTime.save(to: env.readingTimeStore, bookName: book.title, author: "", pause: true)
             OrientationLock.mask = .allButUpsideDown
             OrientationLock.applyToActiveScene()
         }
@@ -790,15 +750,7 @@ struct LocalReaderView: View {
         purifiedText = applyChineseConversion(purified.result)
         matchedReplaceRules = purified.matchedRules
         highlightRules = (try? await env.highlightRuleStore.enabled()) ?? []
-        let titles = book.chapters.map(\.title)
-        let bookName = book.title
-        displayTitles = await Task.detached(priority: .userInitiated) {
-            ReplaceRuleApplier.displayTitles(replaceRules, titles: titles, bookName: bookName, sourceUrl: "")
-        }.value
         try? await env.localBookStore.updateProgress(id: book.id, chapterIndex: currentIndex)
-        try? await env.shelfStore.updateProgress(
-            bookUrl: ShelfBook.localBookUrl(id: book.id), chapterIndex: currentIndex, chapterTitle: chapter.title, characterOffset: 0
-        )
         isCurrentChapterBookmarked = (try? await env.bookmarkStore.isBookmarked(
             bookIdentifier: book.id, chapterIndex: currentIndex
         )) ?? false
@@ -829,9 +781,6 @@ struct LocalReaderView: View {
         let offset = characterOffset(forParagraphIndex: currentTopParagraphIndex)
         Task {
             try? await env.localBookStore.updateProgress(id: book.id, chapterIndex: currentIndex, characterOffset: offset)
-            try? await env.shelfStore.updateProgress(
-                bookUrl: ShelfBook.localBookUrl(id: book.id), chapterIndex: currentIndex, chapterTitle: chapter.title, characterOffset: offset
-            )
         }
     }
 
@@ -930,9 +879,6 @@ struct LocalReaderStyleSheet: View {
     @AppStorage(ReaderSettingsKey.pageMarginLeading) private var pageMarginLeading: Double = 16
     @AppStorage(ReaderSettingsKey.pageMarginTrailing) private var pageMarginTrailing: Double = 16
     @AppStorage(ReaderSettingsKey.paragraphIndent) private var paragraphIndent: Int = 2
-    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
-    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
-    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @Environment(\.dismiss) private var dismiss
 
@@ -966,17 +912,6 @@ struct LocalReaderStyleSheet: View {
                         Slider(value: $paragraphSpacing, in: 0...32, step: 1)
                     }
                     Stepper("首行缩进（段落缩进）: \(paragraphIndent) 字符", value: $paragraphIndent, in: 0...4)
-                    VStack(alignment: .leading) {
-                        Text("字距: \(String(format: "%.1f", letterSpacing))")
-                        Slider(value: $letterSpacing, in: ReaderLetterSpacing.range, step: 0.5)
-                    }
-                    Picker("字重", selection: $fontWeightRaw) {
-                        ForEach(ReaderTextWeight.allCases) { weight in
-                            Text(weight.displayName).tag(weight.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Toggle("两端对齐", isOn: $justifyText)
                 }
 
                 Section("页边距") {

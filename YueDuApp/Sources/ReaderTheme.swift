@@ -204,14 +204,9 @@ enum ReaderSettingsKey {
     static let paragraphSpacing = "reader.paragraphSpacing"
     static let theme = "reader.theme"
     static let keepScreenOn = "reader.keepScreenOn"
-    /// 退出阅读时，书不在书架上就问要不要放入（Legado `showAddToShelfAlert`，默认开）。
-    static let promptAddToShelfOnExit = "reader.promptAddToShelfOnExit"
     /// 0.0...1.0, matches `AVSpeechUtterance.rate`'s range (`AVSpeechUtteranceDefaultSpeechRate`
     /// is 0.5) -- stored as a plain Double since `@AppStorage` doesn't support Float directly.
     static let readAloudRate = "reader.readAloudRate"
-    /// 系统朗读的声音（AVSpeechSynthesisVoice.identifier，"" = 系统默认普通话）和音调（0.5...2.0）。
-    static let readAloudVoiceIdentifier = "reader.readAloudVoiceIdentifier"
-    static let readAloudPitch = "reader.readAloudPitch"
     static let chineseConversion = "reader.chineseConversion"
     /// Seconds between each auto-scroll step -- one paragraph per step, not a continuous pixel
     /// scroll (see `ReaderView`'s auto-scroll doc comment for why paragraph granularity was chosen).
@@ -219,14 +214,6 @@ enum ReaderSettingsKey {
     /// JSON-encoded `ReaderTapZoneGrid` -- a struct rather than 9 primitive keys since `@AppStorage`
     /// properties can't be declared dynamically in a loop.
     static let tapZoneGrid = "reader.tapZoneGrid"
-    /// The 翻页 modes' own grid (default: sides turn pages) -- see `ReaderTapZoneGrid.pagedStandard`.
-    static let tapZoneGridPaged = "reader.tapZoneGridPaged"
-    /// JSON `ReaderTipLayout` -- 页眉页脚 slots.
-    static let tipLayout = "reader.tipLayout"
-    /// 字距 (points), 字重 (`ReaderTextWeight` raw value), 两端对齐 (default on).
-    static let letterSpacing = "reader.letterSpacing"
-    static let fontWeight = "reader.fontWeight"
-    static let justifyText = "reader.justifyText"
     /// Off by default -- matches Legado's own `volumeKeyPage` being opt-in, since hijacking the
     /// hardware volume buttons is surprising behavior if the user didn't ask for it.
     static let volumeKeyPage = "reader.volumeKeyPage"

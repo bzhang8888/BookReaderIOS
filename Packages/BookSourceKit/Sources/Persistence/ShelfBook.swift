@@ -63,13 +63,6 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
     /// Non-nil means pinned to the top of the shelf, sorted among other pinned books by this
     /// timestamp (most-recently-pinned first) ahead of whatever the shelf's normal sort option is.
     public var pinnedAt: Date?
-    /// When an update check last found new chapters (the count went up from a known value) --
-    /// Legado's `latestChapterTime`, for sorting the shelf by 更新时间. `nil` until that first
-    /// happens.
-    public var latestChapterAt: Date?
-    /// Position in the 手动排序 shelf order (ascending; `nil` = never placed, sorted after the
-    /// placed ones by when they were added).
-    public var order: Int?
 
     public var id: String { bookUrl }
 
@@ -79,8 +72,7 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         addedAt: Date = Date(), groups: [String] = [], lastReadChapterIndex: Int? = nil,
         lastReadChapterTitle: String? = nil, lastReadCharacterOffset: Int = 0, lastReadAt: Date? = nil,
         totalChapterCount: Int? = nil, canUpdate: Bool? = nil, customName: String? = nil,
-        customAuthor: String? = nil, customIntro: String? = nil, pinnedAt: Date? = nil, latestChapterAt: Date? = nil,
-        order: Int? = nil
+        customAuthor: String? = nil, customIntro: String? = nil, pinnedAt: Date? = nil
     ) {
         self.bookSourceUrl = bookSourceUrl
         self.bookUrl = bookUrl
@@ -102,8 +94,6 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         self.customAuthor = customAuthor
         self.customIntro = customIntro
         self.pinnedAt = pinnedAt
-        self.latestChapterAt = latestChapterAt
-        self.order = order
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -112,7 +102,7 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         // not the JSON key, so a re-saved file doesn't leave a stale duplicate key behind.
         case groups = "group"
         case lastReadChapterIndex, lastReadChapterTitle, lastReadCharacterOffset, lastReadAt
-        case totalChapterCount, canUpdate, customName, customAuthor, customIntro, pinnedAt, latestChapterAt, order
+        case totalChapterCount, canUpdate, customName, customAuthor, customIntro, pinnedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -147,8 +137,6 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         customAuthor = try container.decodeIfPresent(String.self, forKey: .customAuthor)
         customIntro = try container.decodeIfPresent(String.self, forKey: .customIntro)
         pinnedAt = try container.decodeIfPresent(Date.self, forKey: .pinnedAt)
-        latestChapterAt = try container.decodeIfPresent(Date.self, forKey: .latestChapterAt)
-        order = try container.decodeIfPresent(Int.self, forKey: .order)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -173,28 +161,5 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(customAuthor, forKey: .customAuthor)
         try container.encodeIfPresent(customIntro, forKey: .customIntro)
         try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
-        try container.encodeIfPresent(latestChapterAt, forKey: .latestChapterAt)
-        try container.encodeIfPresent(order, forKey: .order)
-    }
-}
-
-public extension ShelfBook {
-    /// The shelf entry for a book being read but not shelved yet -- 退出阅读时「放入书架」. Keeps
-    /// where the reader is (chapter + character offset) so the progress isn't lost; cover/intro
-    /// are whatever the reader already knows (they fill in on the next detail-page visit).
-    static func fromReader(
-        bookSourceUrl: String, bookUrl: String, tocUrl: String, name: String, author: String?,
-        coverUrl: String?, intro: String?, chapterTitles: [String],
-        currentChapterIndex: Int, characterOffset: Int, now: Date = Date()
-    ) -> ShelfBook {
-        let index = chapterTitles.isEmpty ? 0 : min(max(currentChapterIndex, 0), chapterTitles.count - 1)
-        return ShelfBook(
-            bookSourceUrl: bookSourceUrl, bookUrl: bookUrl, name: name, author: author,
-            coverUrl: coverUrl, intro: intro, tocUrl: tocUrl, lastChapterTitle: chapterTitles.last,
-            addedAt: now, lastReadChapterIndex: chapterTitles.isEmpty ? nil : index,
-            lastReadChapterTitle: chapterTitles.indices.contains(index) ? chapterTitles[index] : nil,
-            lastReadCharacterOffset: max(characterOffset, 0), lastReadAt: now,
-            totalChapterCount: chapterTitles.isEmpty ? nil : chapterTitles.count
-        )
     }
 }

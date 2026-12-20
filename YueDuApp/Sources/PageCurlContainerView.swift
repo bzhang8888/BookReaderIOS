@@ -21,8 +21,6 @@ struct PageCurlContainerView: UIViewControllerRepresentable {
     let onTapMiddle: () -> Void
     let onRequestPreviousChapter: () -> Void
     let onRequestNextChapter: () -> Void
-    /// Configurable tap zones (see `PagedChapterReaderView.resolveTap`); `nil` = fixed thirds.
-    var resolveTap: ((CGPoint) -> PagedTapResult)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -39,13 +37,6 @@ struct PageCurlContainerView: UIViewControllerRepresentable {
             controller.setViewControllers(
                 [context.coordinator.hostingController(for: startIndex)], direction: .forward, animated: false
             )
-        }
-        // UIPageViewController's own edge-tap recognizers would turn the page on every edge tap,
-        // whatever the tap-zone grid says; turns come from our recognizer (swipes still curl).
-        if resolveTap != nil {
-            for recognizer in controller.gestureRecognizers where recognizer is UITapGestureRecognizer {
-                recognizer.isEnabled = false
-            }
         }
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         controller.view.addGestureRecognizer(tap)
@@ -114,15 +105,6 @@ struct PageCurlContainerView: UIViewControllerRepresentable {
 
         @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
             guard let view = recognizer.view else { return }
-            if let resolveTap = parent.resolveTap {
-                // Window coordinates = screen coordinates for the zone grid.
-                switch resolveTap(recognizer.location(in: nil)) {
-                case .previousPage: turnPage(direction: -1)
-                case .nextPage: turnPage(direction: 1)
-                case .handled: break
-                }
-                return
-            }
             let x = recognizer.location(in: view).x
             let width = view.bounds.width
             guard width > 0 else { return }

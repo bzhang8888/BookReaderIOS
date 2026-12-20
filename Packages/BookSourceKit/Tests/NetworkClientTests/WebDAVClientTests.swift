@@ -51,26 +51,6 @@ final class WebDAVClientTests: XCTestCase {
         XCTAssertEqual(recorded[0].headers["Authorization"], expectedAuth)
     }
 
-    func testDeleteSendsDELETEAndTreatsMissingAsDone() async throws {
-        let client = RecordingStubHTTPClient(responses: [
-            "https://dav.example.com/YueDu/backups/old.json": HTTPResponse(finalURL: "x", statusCode: 204, body: ""),
-            "https://dav.example.com/YueDu/backups/gone.json": HTTPResponse(finalURL: "x", statusCode: 404, body: ""),
-            "https://dav.example.com/YueDu/backups/locked.json": HTTPResponse(finalURL: "x", statusCode: 423, body: ""),
-        ])
-        let webdav = WebDAVClient(httpClient: client, config: config)
-
-        try await webdav.delete(path: "backups/old.json")
-        try await webdav.delete(path: "backups/gone.json")
-        do {
-            try await webdav.delete(path: "backups/locked.json")
-            XCTFail("expected a failure")
-        } catch WebDAVClientError.unexpectedStatus(let status) {
-            XCTAssertEqual(status, 423)
-        }
-        let recorded = await client.recorded
-        XCTAssertEqual(recorded.map(\.method), ["DELETE", "DELETE", "DELETE"])
-    }
-
     func testUploadThrowsOnNonSuccessStatus() async throws {
         let client = RecordingStubHTTPClient(responses: [
             "https://dav.example.com/YueDu/book_sources.json": HTTPResponse(finalURL: "x", statusCode: 401, body: "unauthorized")

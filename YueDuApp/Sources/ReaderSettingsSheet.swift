@@ -19,9 +19,6 @@ struct ReaderStyleSheet: View {
     @AppStorage(ReaderSettingsKey.pageMarginLeading) private var pageMarginLeading: Double = 16
     @AppStorage(ReaderSettingsKey.pageMarginTrailing) private var pageMarginTrailing: Double = 16
     @AppStorage(ReaderSettingsKey.paragraphIndent) private var paragraphIndent: Int = 2
-    @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
-    @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
-    @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @Environment(\.dismiss) private var dismiss
 
@@ -63,17 +60,6 @@ struct ReaderStyleSheet: View {
                     // Labeling it with both isn't pretty, but it's exactly the kind of thing worth
                     // being a little redundant about so the setting is actually discoverable.
                     Stepper("首行缩进（段落缩进）: \(paragraphIndent) 字符", value: $paragraphIndent, in: 0...4)
-                    VStack(alignment: .leading) {
-                        Text("字距: \(String(format: "%.1f", letterSpacing))")
-                        Slider(value: $letterSpacing, in: ReaderLetterSpacing.range, step: 0.5)
-                    }
-                    Picker("字重", selection: $fontWeightRaw) {
-                        ForEach(ReaderTextWeight.allCases) { weight in
-                            Text(weight.displayName).tag(weight.rawValue)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Toggle("两端对齐", isOn: $justifyText)
                 }
 
                 // Real usage feedback wanted all 4 margins adjustable independently, not one shared
@@ -115,9 +101,7 @@ struct ReaderStyleSheet: View {
 /// points once the drawer tab existed.
 struct ReaderMoreSettingsSheet: View {
     @AppStorage(ReaderSettingsKey.keepScreenOn) private var keepScreenOn: Bool = true
-    @AppStorage(ReaderSettingsKey.promptAddToShelfOnExit) private var promptAddToShelfOnExit = true
     @AppStorage(ReaderSettingsKey.readAloudRate) private var readAloudRate: Double = 0.5
-    @AppStorage(ReaderSettingsKey.readAloudVoiceIdentifier) private var readAloudVoiceIdentifier = ""
     @AppStorage(ReaderSettingsKey.chineseConversion) private var chineseConversion: ChineseConversionMode = .off
     @AppStorage(ReaderSettingsKey.autoScrollInterval) private var autoScrollInterval: Double = 3.0
     @AppStorage(ReaderSettingsKey.volumeKeyPage) private var volumeKeyPageEnabled: Bool = false
@@ -157,11 +141,6 @@ struct ReaderMoreSettingsSheet: View {
                     VStack(alignment: .leading) {
                         Text("语速: \(Int(readAloudRate * 100))%")
                         Slider(value: $readAloudRate, in: 0.1...1.0)
-                    }
-                    NavigationLink {
-                        ReadAloudVoiceSettingsView()
-                    } label: {
-                        LabeledContent("声音与音调", value: SystemVoices.displayName(for: readAloudVoiceIdentifier))
                     }
                     Picker("朗读引擎", selection: $selectedHttpTTSEngineID) {
                         Text("系统朗读").tag("")
@@ -205,15 +184,24 @@ struct ReaderMoreSettingsSheet: View {
 
                 Section {
                     Toggle("阅读时屏幕常亮", isOn: $keepScreenOn)
-                    Toggle("退出时提示放入书架", isOn: $promptAddToShelfOnExit)
                     Toggle("音量键翻页", isOn: $volumeKeyPageEnabled)
-                    // Scroll mode and the 翻页 modes each have their own grid; the screen opens on the
-                    // one for the current mode.
-                    NavigationLink("页眉页脚") {
-                        ReaderTipSettingsView()
-                    }
-                    NavigationLink("点击区域设置") {
-                        TapZoneConfigView(initialMode: pageTurnStyle.isPaginated ? .paged : .scroll)
+                    if pageTurnStyle.isPaginated {
+                        // Previously this row just vanished with no explanation once the user
+                        // switched to a paginated style -- `ReaderTapZoneGrid` only ever governed
+                        // `.scroll` mode's 3x3 zones (the 4 paginated styles use their own fixed L/M/R
+                        // zones), so a configured grid silently stopped applying with nothing telling
+                        // the user why the row was gone. A disabled, explained row is more honest
+                        // than pretending the setting doesn't exist.
+                        HStack {
+                            Text("点击区域设置")
+                            Spacer()
+                            Text("仅滚动模式可用").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .foregroundStyle(.secondary)
+                    } else {
+                        NavigationLink("点击区域设置") {
+                            TapZoneConfigView()
+                        }
                     }
                     VStack(alignment: .leading) {
                         Text("触控灵敏度: \(Int(touchSlop))")

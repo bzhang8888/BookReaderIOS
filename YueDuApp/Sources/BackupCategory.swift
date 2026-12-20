@@ -21,21 +21,8 @@ enum BackupCategory: String, CaseIterable, Identifiable {
     case rssFavorites
     /// Legado-style 封面图集 groups, image bytes included (base64 inside the JSON).
     case coverGalleryGroups
-    /// 阅读时长 per book per day (阅读统计) -- Legado backs its 阅读记录 up too.
-    case readingTime
-    /// 划线 / 笔记.
-    case annotations
 
     var id: String { rawValue }
-
-    /// Where 备份内容's switches are saved (automatic backups use the same choice).
-    static let enabledKey = "backup.enabledCategories"
-    static let defaultEnabledRaw = allCases.filter(\.defaultEnabled).map(\.rawValue).joined(separator: ",")
-
-    static func stored() -> Set<BackupCategory> {
-        let raw = UserDefaults.standard.string(forKey: enabledKey) ?? defaultEnabledRaw
-        return Set(raw.split(separator: ",").compactMap { BackupCategory(rawValue: String($0)) })
-    }
 
     var displayName: String {
         switch self {
@@ -56,8 +43,6 @@ enum BackupCategory: String, CaseIterable, Identifiable {
         case .shelfGroups: return "书架分组"
         case .rssFavorites: return "RSS 收藏"
         case .coverGalleryGroups: return "封面图集（含图片，体积较大）"
-        case .readingTime: return "阅读时长记录"
-        case .annotations: return "划线与笔记"
         }
     }
 
@@ -85,8 +70,6 @@ enum BackupCategory: String, CaseIterable, Identifiable {
         case .shelfGroups: return "shelf_groups.json"
         case .rssFavorites: return "rss_favorites.json"
         case .coverGalleryGroups: return "cover_gallery_groups.json"
-        case .readingTime: return "reading_time.json"
-        case .annotations: return "annotations.json"
         }
     }
 }

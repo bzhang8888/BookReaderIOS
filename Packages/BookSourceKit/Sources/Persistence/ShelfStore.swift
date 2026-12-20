@@ -19,12 +19,7 @@ public actor ShelfStore {
     public func addOrUpdate(_ book: ShelfBook) async throws -> [ShelfBook] {
         var books = try await all()
         if let idx = books.firstIndex(where: { $0.bookUrl == book.bookUrl }) {
-            var updated = book
-            // A caller rebuilding the entry (detail page, import) shouldn't knock the book out of
-            // its 手动排序 position or forget when it last updated.
-            if updated.order == nil { updated.order = books[idx].order }
-            if updated.latestChapterAt == nil { updated.latestChapterAt = books[idx].latestChapterAt }
-            books[idx] = updated
+            books[idx] = book
         } else {
             books.append(book)
         }
@@ -137,16 +132,9 @@ public actor ShelfStore {
     /// two-arg form, so a successful update-check that found real new chapters bumped the unread
     /// badge but left the shelf row's "最新: …" text showing the old title -- passing the freshly
     /// fetched title through here (only when the caller actually has one) is that missing write path.
-    public func updateTotalChapterCount(
-        bookUrl: String, count: Int, lastChapterTitle: String? = nil, now: Date = Date()
-    ) async throws {
+    public func updateTotalChapterCount(bookUrl: String, count: Int, lastChapterTitle: String? = nil) async throws {
         var books = try await all()
         guard let idx = books.firstIndex(where: { $0.bookUrl == bookUrl }) else { return }
-        // New chapters (not just the first time the count is learned): remember when, for sorting
-        // the shelf by 更新时间.
-        if let old = books[idx].totalChapterCount, count > old {
-            books[idx].latestChapterAt = now
-        }
         books[idx].totalChapterCount = count
         if let lastChapterTitle {
             books[idx].lastChapterTitle = lastChapterTitle
@@ -179,35 +167,6 @@ public actor ShelfStore {
 
     /// Pins/unpins one book -- `pinned: true` stamps the current time (so the most-recently-pinned
     /// book sorts first among other pinned ones), `false` clears it back to unpinned.
-    /// 手动排序: stores this order (book URLs, first = top) as each book's `order`; books not in the
-    /// list keep theirs.
-    public func setManualOrder(_ bookUrls: [String]) async throws {
-        var books = try await all()
-        let position = Dictionary(bookUrls.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        for index in books.indices {
-            if let order = position[books[index].bookUrl] { books[index].order = order }
-        }
-        try await store.save(books)
-    }
-
-    /// Brings the shelf's local-book entries (`local://<id>`) in line with the local books in one
-    /// write -- adds missing ones, drops ones whose book was deleted, refreshes title / chapter
-    /// count / newer progress. Returns whether anything changed.
-    @discardableResult
-    public func syncLocalBooks(_ local: [LocalBook]) async throws -> Bool {
-        var books = try await all()
-        let plan = LocalShelfSync.plan(shelf: books, local: local)
-        guard !plan.isEmpty else { return false }
-        let removed = Set(plan.remove)
-        books.removeAll { removed.contains($0.bookUrl) }
-        for updated in plan.update {
-            if let index = books.firstIndex(where: { $0.bookUrl == updated.bookUrl }) { books[index] = updated }
-        }
-        books.append(contentsOf: plan.add)
-        try await store.save(books)
-        return true
-    }
-
     public func setPinned(bookUrl: String, pinned: Bool) async throws {
         var books = try await all()
         guard let idx = books.firstIndex(where: { $0.bookUrl == bookUrl }) else { return }

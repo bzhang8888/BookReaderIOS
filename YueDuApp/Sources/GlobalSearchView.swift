@@ -417,7 +417,6 @@ struct GlobalSearchView: View {
                 _ = try? await env.shelfStore.remove(bookUrl: book.bookUrl)
             } else if let book = match.localBook {
                 try? await env.localBookStore.remove(id: book.id)
-                await env.syncLocalShelf()
             }
             await reloadShelfBooks()
         }
@@ -628,8 +627,7 @@ struct GlobalSearchView: View {
     }
 
     private func reloadShelfBooks() async {
-        // 本地 entries are listed from the local books themselves (see `localMatches`).
-        let shelfBooks = ((try? await env.shelfStore.all()) ?? []).filter { !$0.isLocal }
+        let shelfBooks = (try? await env.shelfStore.all()) ?? []
         allShelfBooks = shelfBooks
         shelfKeys = Set(shelfBooks.map { GroupedSearchResult.groupKey(name: $0.name, author: $0.author) })
         localBooks = (try? await env.localBookStore.all()) ?? []

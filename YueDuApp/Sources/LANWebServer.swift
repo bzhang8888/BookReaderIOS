@@ -223,8 +223,7 @@ final class LANWebServer: ObservableObject {
     // MARK: - Pages
 
     private func shelfPageHTML() async -> String {
-        // Local books aren't served here (their text lives in the local library, not a source).
-        let books = ((try? await shelfStore.all()) ?? []).filter { !$0.isLocal }
+        let books = (try? await shelfStore.all()) ?? []
         guard !books.isEmpty else {
             return page("书架是空的")
         }
