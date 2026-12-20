@@ -13,6 +13,20 @@ struct RssListView: View {
             List {
                 Section {
                     OfficialSourceCard()
+                    NavigationLink {
+                        CandidateSourceCheckView()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("检测候选书源")
+                                Text("用你的手机测一批还没收录的书源，帮官方书源扩充")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "stethoscope")
+                        }
+                    }
                 } header: {
                     Text("书源")
                 } footer: {

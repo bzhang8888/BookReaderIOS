@@ -18,6 +18,7 @@ struct SourceCheckView: View {
     @State private var isChecking = false
     @State private var completedCount = 0
     @State private var checkTask: Task<Void, Never>?
+    @State private var recheckingUrls: Set<String> = []
 
     var body: some View {
         List {
@@ -79,6 +80,17 @@ struct SourceCheckView: View {
                 Image(systemName: outcome.isFullyPassing ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundStyle(outcome.isFullyPassing ? .green : .red)
                 Text(outcome.source.bookSourceName)
+                Spacer()
+                // A source stopped by 人机验证: pass it in the in-app browser, then check it again.
+                if let url = outcome.stageResults.first(where: { $0.verificationURL != nil })?.verificationURL {
+                    if recheckingUrls.contains(outcome.source.bookSourceUrl) {
+                        ProgressView()
+                    } else {
+                        Button("去验证") { Task { await verifyAndRecheck(outcome, challengeURL: url) } }
+                            .buttonStyle(.bordered)
+                            .font(.caption)
+                    }
+                }
             }
             ForEach(outcome.stageResults, id: \.stage) { stageResult in
                 Text("\(stageResult.stage.displayName): \(stageResult.detail)")
@@ -91,6 +103,21 @@ struct SourceCheckView: View {
 
     private var passCount: Int { outcomes.filter(\.isFullyPassing).count }
 
+    private func verifyAndRecheck(_ outcome: SourceValidationOutcome, challengeURL: String) async {
+        let request = HumanVerificationRequest(url: challengeURL, userAgent: outcome.source.parsedHeaders()["User-Agent"])
+        guard await WebVerificationCenter.shared.verify(request) else { return }
+        let url = outcome.source.bookSourceUrl
+        recheckingUrls.insert(url)
+        defer { recheckingUrls.remove(url) }
+        let trimmedKeyword = self.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        for await fresh in SourceValidationService.validate(sources: [outcome.source], keyword: trimmedKeyword, depth: depth, httpClient: env.httpClient) {
+            if let index = outcomes.firstIndex(where: { $0.source.bookSourceUrl == url }) {
+                outcomes[index] = fresh
+            }
+            await writeBack(fresh)
+        }
+    }
+
     private func startChecking() {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !sources.isEmpty else { return }
@@ -101,7 +128,9 @@ struct SourceCheckView: View {
         isChecking = true
 
         checkTask = Task {
-            let stream = SourceValidationService.validate(sources: sources, keyword: trimmed, depth: depth, httpClient: env.httpClient)
+            let stream = SourceValidationService.validate(
+                sources: sources, keyword: trimmed, depth: depth, httpClient: env.httpClient, maxConcurrent: 4
+            )
             for await outcome in stream {
                 if Task.isCancelled { break }
                 outcomes.append(outcome)
