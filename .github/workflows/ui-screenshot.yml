@@ -69,6 +69,13 @@ jobs:
           sleep 6
           xcrun simctl io "$DEVICE_ID" screenshot "screenshots/5-reader-toc-drawer.png"
 
+      - name: Crash reports (on failure)
+        if: failure()
+        run: |
+          find ~/Library/Logs/DiagnosticReports -name "YueDu*" -newer build -print 2>/dev/null | head -5 | while read f; do
+            echo "=== $f"; head -c 6000 "$f"; echo
+          done || true
+
       - name: Upload screenshots
         uses: actions/upload-artifact@v4
         with:

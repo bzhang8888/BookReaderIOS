@@ -21,7 +21,10 @@ struct WebViewHTTPClient: HTTPClient {
     private let base = URLSessionHTTPClient()
 
     func fetch(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let loader = WebPageLoader.shared
+        // Fetched on the main actor: `shared` is a main-actor singleton, and touching it first
+        // from this (background) context ran its initialiser off the main thread -- the runtime's
+        // isolation check then killed the app a few seconds after launch.
+        let loader = await WebPageLoader.onMain()
         if request.method == "GET", let cached = await loader.cachedPage(for: request) {
             return cached
         }
@@ -46,6 +49,9 @@ struct WebViewHTTPClient: HTTPClient {
 @MainActor
 final class WebPageLoader {
     static let shared = WebPageLoader()
+
+    /// `shared`, reached from the main actor (see `WebViewHTTPClient.fetch`).
+    static func onMain() -> WebPageLoader { shared }
 
     /// How long an automatic challenge may run before it's handed to the user.
     private let challengeWait: TimeInterval = 20
