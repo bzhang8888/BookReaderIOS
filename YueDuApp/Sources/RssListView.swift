@@ -11,9 +11,17 @@ struct RssListView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    OfficialSourceCard()
+                } header: {
+                    Text("书源")
+                } footer: {
+                    Text("订阅后，官方书源有更新时会自动同步到书源管理里。")
+                }
+                Section("RSS") {
                 if sources.isEmpty {
                     ContentUnavailableView(
-                        "还没有订阅", systemImage: "dot.radiowaves.up.forward",
+                        "还没有 RSS 订阅", systemImage: "dot.radiowaves.up.forward",
                         description: Text("点右上角 + 添加一个 RSS 订阅")
                     )
                 }
@@ -36,6 +44,7 @@ struct RssListView: View {
                     }
                 }
                 .onDelete(perform: delete)
+                }
             }
             .navigationTitle("订阅")
             .toolbar {

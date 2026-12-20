@@ -138,6 +138,11 @@ struct RootView: View {
             guard !isUITesting else { return }
             availableUpdate = await AppUpdateService.automaticCheck(httpClient: env.httpClient)
         }
+        .task {
+            // Subscribers follow the official source list without reinstalling the app.
+            guard !isUITesting else { return }
+            _ = await OfficialSourceService.automaticSync(env: env)
+        }
         .appUpdateAlert($availableUpdate)
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {

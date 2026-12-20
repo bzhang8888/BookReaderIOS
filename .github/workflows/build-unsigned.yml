@@ -132,9 +132,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload latest "build/$IPA_NAME" apps.json --clobber --repo "${{ github.repository }}"
+            gh release upload latest "build/$IPA_NAME" apps.json YueDuApp/Resources/OfficialBookSources.json --clobber --repo "${{ github.repository }}"
           else
-            gh release create latest "build/$IPA_NAME" apps.json \
+            gh release create latest "build/$IPA_NAME" apps.json YueDuApp/Resources/OfficialBookSources.json \
               --title "YueDu 最新构建（自动更新）" \
               --notes "每次推送到 master 都会自动覆盖更新。把下面这个地址加到 AltStore 的更新源里：https://github.com/${{ github.repository }}/releases/download/latest/apps.json" \
               --repo "${{ github.repository }}"

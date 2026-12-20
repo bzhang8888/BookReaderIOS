@@ -75,6 +75,19 @@ public actor BookSourceStore {
         try await store.save(sources)
     }
 
+    /// Merges the latest 官方书源 list in (see `OfficialSourceSync.merge`) and saves the result
+    /// in one write.
+    public func applyOfficialSources(
+        _ official: [BookSource], previousOfficial: Set<String>, dismissed: Set<String>, includeAdult: Bool
+    ) async throws -> OfficialSourceSync.Result {
+        let result = OfficialSourceSync.merge(
+            existing: try await all(), official: official,
+            previousOfficial: previousOfficial, dismissed: dismissed, includeAdult: includeAdult
+        )
+        try await store.save(result.sources)
+        return result
+    }
+
     public func remove(bookSourceUrl: String) async throws {
         var sources = try await all()
         sources.removeAll { $0.bookSourceUrl == bookSourceUrl }
