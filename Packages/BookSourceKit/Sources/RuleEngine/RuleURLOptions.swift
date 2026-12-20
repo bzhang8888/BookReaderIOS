@@ -10,9 +10,10 @@ public struct RuleURLOptions: Equatable {
     public var headers: [String: String]
     public var body: String?
     public var charset: String?
-    /// `"webView": true` asks for a browser-rendered page, which this app doesn't do; kept so
-    /// callers can report it.
+    /// `"webView": true` asks for a browser-rendered page (the app loads it in a WKWebView).
     public var webView: Bool
+    /// `"webJs"`: JS run in that browser after loading; its result is the page body.
+    public var webJs: String? = nil
 
     public static func parse(_ raw: String) -> RuleURLOptions {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,6 +34,7 @@ public struct RuleURLOptions: Equatable {
             result.headers = headers.mapValues { "\($0)" }
         }
         result.charset = object["charset"] as? String
+        if let webJs = object["webJs"] as? String, !webJs.isEmpty { result.webJs = webJs }
         if let webView = object["webView"] {
             result.webView = (webView as? Bool) ?? ((webView as? String).map { !$0.isEmpty && $0 != "false" } ?? false)
         }

@@ -12,8 +12,10 @@ import NetworkClient
 /// synchronous HTTP for `java.ajax`, Chinese conversion for `java.t2s`.
 public enum SourceFetcher {
     /// Fetches a URL a rule produced (or a source field holds), honouring its `,{...}` options.
+    /// - Parameter webJs: JS to run in the browser when the URL asks for `webView` (e.g. the
+    ///   source's `ruleContent.webJs`); a `webJs` in the URL's own options wins.
     public static func fetch(
-        _ rawURL: String, source: BookSource, baseURL: String? = nil, httpClient: HTTPClient
+        _ rawURL: String, source: BookSource, baseURL: String? = nil, httpClient: HTTPClient, webJs: String? = nil
     ) async throws -> HTTPResponse {
         let options = RuleURLOptions.parse(rawURL)
         let url = URLResolver.resolve(options.url, against: baseURL ?? source.bookSourceUrl)
@@ -31,7 +33,10 @@ public enum SourceFetcher {
                 headers["Content-Type"] = (first == "{" || first == "[") ? "application/json; charset=UTF-8" : "application/x-www-form-urlencoded"
             }
         }
-        return try await httpClient.fetch(HTTPRequest(url: url, method: options.method, headers: headers, body: body))
+        return try await httpClient.fetch(HTTPRequest(
+            url: url, method: options.method, headers: headers, body: body,
+            useWebView: options.webView, webJs: options.webJs ?? webJs
+        ))
     }
 
     /// The rule context for one fetched page.

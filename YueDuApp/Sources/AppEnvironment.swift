@@ -2,6 +2,7 @@ import Foundation
 import NetworkClient
 import Persistence
 import WebBookOrchestrator
+import RuleEngine
 
 /// Shared app-wide dependencies (persistence stores, network client), created once and injected
 /// into the view hierarchy via `.environmentObject`.
@@ -85,7 +86,10 @@ final class AppEnvironment: ObservableObject {
             imageDirectory: appSupport.appendingPathComponent("cover_gallery_images", isDirectory: true)
         )
         sourceVariableStore = SourceVariableStore(fileURL: appSupport.appendingPathComponent("source_variables.json"))
-        httpClient = URLSessionHTTPClient()
+        // URLSession, with an off-screen browser behind it for `webView: true` pages and
+        // Cloudflare challenges (see `WebViewHTTPClient`).
+        httpClient = WebViewHTTPClient()
+        CapabilityScanner.webViewAvailable = true
         #if canImport(Network)
         lanWebServer = LANWebServer(
             shelfStore: shelfStore, bookSourceStore: bookSourceStore,

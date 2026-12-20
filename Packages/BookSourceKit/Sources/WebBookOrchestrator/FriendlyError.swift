@@ -49,6 +49,8 @@ public enum FriendlyError {
                 return "网址格式不对，请检查配置"
             case .nonTextResponse:
                 return "返回的内容不是文本，可能被拦截了（比如需要登录或验证码）"
+            case .humanVerificationRequired:
+                return "这个网站开启了人机验证（Cloudflare），需要在浏览器里验证一次"
             }
         }
         let nsError = error as NSError

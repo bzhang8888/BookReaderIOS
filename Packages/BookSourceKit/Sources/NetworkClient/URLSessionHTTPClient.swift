@@ -41,6 +41,10 @@ public struct URLSessionHTTPClient: HTTPClient {
             }
         }
 
+        if HumanVerification.isChallenge(statusCode: httpResponse?.statusCode ?? 0, headers: headers, body: body) {
+            throw HTTPClientError.humanVerificationRequired(url: request.url, userAgent: request.userAgent)
+        }
+
         return HTTPResponse(
             finalURL: finalURL,
             statusCode: httpResponse?.statusCode ?? 0,

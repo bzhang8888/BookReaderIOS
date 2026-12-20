@@ -30,6 +30,8 @@ struct BookDetailView: View {
     @State private var bookInfo: BookInfo?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    /// Set instead of `errorMessage` when the detail or toc page is behind a Cloudflare challenge.
+    @State private var verificationRequest: HumanVerificationRequest?
     @State private var isInShelf = false
     @State private var shelfCoverUrl: String?
     @State private var shelfGroups: [String] = []
@@ -320,7 +322,9 @@ struct BookDetailView: View {
 
     private var contentPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let errorMessage {
+            if let verificationRequest {
+                HumanVerificationPrompt(request: verificationRequest) { await load() }
+            } else if let errorMessage {
                 ContentUnavailableView("加载失败", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
             } else {
                 Text(name)
@@ -522,6 +526,7 @@ struct BookDetailView: View {
     private func load() async {
         isLoading = true
         errorMessage = nil
+        verificationRequest = nil
         do {
             let info = try await BookInfoService.fetchBookInfo(source: source, bookURL: bookUrl, httpClient: env.httpClient)
             bookInfo = info
@@ -539,15 +544,25 @@ struct BookDetailView: View {
             existingGroupNames = Array(Set(allShelfBooks.flatMap {
                 $0.groups.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             })).sorted()
-            previewChapters = (try? await TocService.fetchChapterList(
-                source: source, tocURL: info.tocUrl, httpClient: env.httpClient
-            )) ?? []
+            do {
+                previewChapters = try await TocService.fetchChapterList(
+                    source: source, tocURL: info.tocUrl, httpClient: env.httpClient
+                )
+            } catch {
+                // The detail page loaded but the toc is behind a challenge: offer the browser.
+                previewChapters = []
+                verificationRequest = HumanVerificationRequest(error: error)
+            }
             if isInShelf {
                 try? await env.shelfStore.updateTotalChapterCount(bookUrl: bookUrl, count: previewChapters.count)
             }
             await refreshDownloadedCount()
         } catch {
-            errorMessage = FriendlyError.message(for: error)
+            if let request = HumanVerificationRequest(error: error) {
+                verificationRequest = request
+            } else {
+                errorMessage = FriendlyError.message(for: error)
+            }
         }
         isLoading = false
     }

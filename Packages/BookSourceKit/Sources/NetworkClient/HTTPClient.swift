@@ -8,16 +8,29 @@ public struct HTTPRequest {
     /// Real book sources are frequently slow or dead; a generous-but-finite default keeps a
     /// single bad source from hanging a whole search/TOC fetch indefinitely.
     public var timeout: TimeInterval
+    /// Legado's `"webView": true`: the page should be loaded in a browser (it needs JS to render,
+    /// or sits behind a challenge). Clients without a browser treat it as a plain request.
+    public var useWebView: Bool
+    /// JS to run in that browser once the page has loaded; its result becomes the body (Legado's
+    /// `webJs`). Ignored without `useWebView`.
+    public var webJs: String?
 
     public init(
         url: String, method: String = "GET", headers: [String: String] = [:], body: Data? = nil,
-        timeout: TimeInterval = 15
+        timeout: TimeInterval = 15, useWebView: Bool = false, webJs: String? = nil
     ) {
         self.url = url
         self.method = method
         self.headers = headers
         self.body = body
         self.timeout = timeout
+        self.useWebView = useWebView
+        self.webJs = webJs
+    }
+
+    /// The User-Agent this request is sent with (header names are case-insensitive).
+    public var userAgent: String? {
+        headers.first { $0.key.caseInsensitiveCompare("User-Agent") == .orderedSame }?.value
     }
 }
 
@@ -46,9 +59,20 @@ public struct HTTPResponse {
     }
 }
 
-public enum HTTPClientError: Error, Equatable {
+public enum HTTPClientError: Error, Equatable, CustomStringConvertible {
     case invalidURL(String)
     case nonTextResponse
+    /// The site answered with a Cloudflare (or similar) "are you human" page. Passing it once in
+    /// a browser with the same User-Agent stores a clearance cookie that later requests reuse.
+    case humanVerificationRequired(url: String, userAgent: String?)
+
+    public var description: String {
+        switch self {
+        case .invalidURL(let url): return "invalidURL(\(url))"
+        case .nonTextResponse: return "nonTextResponse"
+        case .humanVerificationRequired(let url, _): return "网站开启了人机验证（Cloudflare），需要在浏览器里验证一次：\(url)"
+        }
+    }
 }
 
 public protocol HTTPClient: Sendable {

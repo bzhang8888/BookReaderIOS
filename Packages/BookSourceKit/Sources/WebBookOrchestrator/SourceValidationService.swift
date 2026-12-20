@@ -129,6 +129,9 @@ public enum SourceValidationService {
         do {
             _ = try await httpClient.fetch(HTTPRequest(url: source.bookSourceUrl))
             return SourceValidationStageResult(stage: .domain, success: true, detail: "可访问")
+        } catch HTTPClientError.humanVerificationRequired {
+            // The site answered -- with a challenge page, which the later stages will report.
+            return SourceValidationStageResult(stage: .domain, success: true, detail: "可访问（需要人机验证）")
         } catch {
             return SourceValidationStageResult(stage: .domain, success: false, detail: "\(error)")
         }

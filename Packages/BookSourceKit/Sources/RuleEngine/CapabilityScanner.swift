@@ -20,6 +20,10 @@ public struct SourceCapabilityReport: Equatable, Sendable {
 }
 
 public enum CapabilityScanner {
+    /// Set by the app, which can load pages in a WKWebView (`webView: true` / `webJs`); command-
+    /// line tools and tests have no browser.
+    public static var webViewAvailable = false
+
     public static func scan(_ source: BookSource) -> SourceCapabilityReport {
         var issues: [SourceCapabilityReport.Issue] = []
 
@@ -96,7 +100,9 @@ public enum CapabilityScanner {
             check(c.subContent, field: "ruleContent.subContent")
             check(c.title, field: "ruleContent.title")
             check(c.nextContentUrl, field: "ruleContent.nextContentUrl")
-            flagIfPresent(c.webJs, field: "ruleContent.webJs", reason: "requires WebView JS execution (not yet supported)")
+            if !webViewAvailable {
+                flagIfPresent(c.webJs, field: "ruleContent.webJs", reason: "requires WebView JS execution (not available here)")
+            }
         }
 
         if !JSRuntime.isAvailable {

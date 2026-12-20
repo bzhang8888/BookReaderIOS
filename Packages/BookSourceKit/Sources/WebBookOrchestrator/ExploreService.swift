@@ -23,9 +23,10 @@ public enum ExploreService {
             resolveAgainst: source.bookSourceUrl,
             context: SourceFetcher.context(source: source, response: nil, key: "", page: page)
         )
+        let options = RuleURLOptions.parse(template)
         let response = try await httpClient.fetch(HTTPRequest(
             url: built.url, method: built.method, headers: built.headers,
-            body: built.body?.data(using: .utf8)
+            body: built.body?.data(using: .utf8), useWebView: options.webView, webJs: options.webJs
         ))
         let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
         let context = SourceFetcher.context(source: source, response: response, key: "", page: page)

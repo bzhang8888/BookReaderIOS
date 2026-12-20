@@ -45,6 +45,8 @@ struct ReaderView: View {
     @State private var text: String = ""
     @State private var isLoading = true
     @State private var errorMessage: String?
+    /// Set instead of `errorMessage` when the chapter is behind a Cloudflare challenge.
+    @State private var verificationRequest: HumanVerificationRequest?
     @State private var isShowingStyleSheet = false
     @State private var isShowingMoreSettings = false
     @State private var isSettingsPanelVisible = false
@@ -455,6 +457,8 @@ struct ReaderView: View {
         .overlay {
             if isLoading {
                 ProgressView()
+            } else if let verificationRequest {
+                HumanVerificationPrompt(request: verificationRequest) { await load() }
             } else if let errorMessage {
                 ContentUnavailableView("加载失败", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
             }
@@ -2102,6 +2106,7 @@ struct ReaderView: View {
         }
         isLoading = true
         errorMessage = nil
+        verificationRequest = nil
         do {
             let cached = try? await env.chapterCacheStore.chapter(bookUrl: bookUrl, index: chapter.index)
             let content: ChapterContent
@@ -2130,7 +2135,11 @@ struct ReaderView: View {
             // offset), and this function has no access to that; `pendingResumeCharacterOffset` stays
             // set until pagination runs against this chapter's real (non-empty) text and consumes it.
         } catch {
-            errorMessage = "\(error)"
+            if let request = HumanVerificationRequest(error: error) {
+                verificationRequest = request
+            } else {
+                errorMessage = "\(error)"
+            }
         }
         isLoading = false
         prefetchUpcomingChapters()

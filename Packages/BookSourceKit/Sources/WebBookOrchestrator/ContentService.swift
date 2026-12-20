@@ -42,7 +42,7 @@ public enum ContentService {
             SourceFetcher.context(source: source, response: response, book: book, chapter: chapterFields)
         }
 
-        let firstResponse = try await SourceFetcher.fetch(chapter.url, source: source, httpClient: httpClient)
+        let firstResponse = try await SourceFetcher.fetch(chapter.url, source: source, httpClient: httpClient, webJs: source.ruleContent?.webJs)
         let firstContent = try RuleContent.parse(body: firstResponse.body, baseURL: firstResponse.finalURL)
         let firstContext = context(for: firstResponse)
 
@@ -59,7 +59,7 @@ public enum ContentService {
             var nextURL: String? = firstNextURLs[0]
             while let url = nextURL, !visitedPages.contains(url), url != nextChapterUrl {
                 visitedPages.insert(url)
-                let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient)
+                let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient, webJs: source.ruleContent?.webJs)
                 let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
                 let pageContext = context(for: response)
                 pageTexts.append(contentsOf: try extractPageText(contentRule: contentRule, content: content, context: pageContext))
@@ -72,7 +72,7 @@ public enum ContentService {
             try await withThrowingTaskGroup(of: (Int, [String]).self) { group in
                 for (offset, url) in urls.enumerated() {
                     group.addTask {
-                        let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient)
+                        let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient, webJs: source.ruleContent?.webJs)
                         let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
                         return (offset, try extractPageText(contentRule: contentRule, content: content, context: context(for: response)))
                     }
