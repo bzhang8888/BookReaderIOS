@@ -51,6 +51,9 @@ struct ShelfView: View {
     @State private var renameAuthor = ""
     @State private var deleteTarget: ShelfBook?
     @State private var actionMessage: String?
+    /// Source name per source URL, for the source chip on each row (the reference shelf shows
+    /// which source a book is read from).
+    @State private var sourceNames: [String: String] = [:]
     @State private var isAutoGrouping = false
     @State private var isSelecting = false
     @State private var selectedBookUrls: Set<String> = []
@@ -635,7 +638,8 @@ struct ShelfView: View {
                         .foregroundStyle(Color.indigo)
                         .accessibilityLabel("已置顶")
                 }
-                Text(book.name).font(.headline).lineLimit(1)
+                // 重命名 sets a display-only name/author; the shelf shows those first.
+                Text(book.customName ?? book.name).font(.headline).lineLimit(2)
                 if updatingBookUrls.contains(book.bookUrl) {
                     ProgressView().controlSize(.mini)
                 }
@@ -651,12 +655,22 @@ struct ShelfView: View {
                         .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                 }
+                Spacer(minLength: 4)
+                if let sourceName = sourceNames[book.bookSourceUrl], !sourceName.isEmpty {
+                    Text(sourceName)
+                        .font(.caption2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
-            if let author = book.author, !author.isEmpty {
+            if let author = book.customAuthor ?? book.author, !author.isEmpty {
                 shelfInfoRow(icon: "person.fill", text: author)
             }
             if let title = book.lastReadChapterTitle {
-                shelfInfoRow(icon: "clock", text: "上次读到: \(title)")
+                shelfInfoRow(icon: "clock", text: "上次读到: \(title)" + (book.lastReadAt.map { " · \(Self.relativeTime($0))" } ?? ""))
             }
             if showLatestChapter, let last = book.lastChapterTitle, !last.isEmpty {
                 shelfInfoRow(icon: "text.book.closed", text: "最新: \(last)")
@@ -666,6 +680,14 @@ struct ShelfView: View {
                 shelfInfoRow(icon: "circle.fill", text: "\(unread) 章未读")
             }
         }
+    }
+
+    /// "3小时前" style, like the reference shelf.
+    static func relativeTime(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     private func shelfInfoRow(icon: String, text: String) -> some View {
@@ -730,6 +752,8 @@ struct ShelfView: View {
     private func reload() async {
         let all = (try? await env.shelfStore.all()) ?? []
         books = sorted(all)
+        let sources = (try? await env.bookSourceStore.all()) ?? []
+        sourceNames = Dictionary(sources.map { ($0.bookSourceUrl, $0.bookSourceName) }, uniquingKeysWith: { first, _ in first })
         registeredGroupNames = (try? await env.shelfGroupStore.all()) ?? []
         defaultCoverPool = await env.coverGalleryGroupStore.defaultPool()
     }

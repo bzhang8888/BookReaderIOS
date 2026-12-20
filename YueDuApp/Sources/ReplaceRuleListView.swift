@@ -175,8 +175,18 @@ struct ReplaceRuleListView: View {
 /// example rather than a strict picker, since typing a *new* group name here is just as valid as
 /// picking an existing one (group management itself lives in `ReplaceRuleGroupManagementView`).
 struct ReplaceRuleEditView: View {
+    /// Where a rule made from reader text came from -- shown at the top of the form, and what the
+    /// 本书 / 书源 quick scope buttons fill in (the reference app's 「根据选中文字创建规则」).
+    struct SelectionSeed {
+        let text: String
+        let bookName: String
+        let sourceName: String
+        let sourceUrl: String
+    }
+
     let rule: ReplaceRule?
     var existingGroups: [String] = []
+    var seed: SelectionSeed?
     let onSave: (ReplaceRule) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -191,9 +201,10 @@ struct ReplaceRuleEditView: View {
     @State private var scopeContent: Bool
     @State private var enabled: Bool
 
-    init(rule: ReplaceRule?, existingGroups: [String] = [], onSave: @escaping (ReplaceRule) -> Void) {
+    init(rule: ReplaceRule?, existingGroups: [String] = [], seed: SelectionSeed? = nil, onSave: @escaping (ReplaceRule) -> Void) {
         self.rule = rule
         self.existingGroups = existingGroups
+        self.seed = seed
         self.onSave = onSave
         _name = State(initialValue: rule?.name ?? "")
         _group = State(initialValue: rule?.group ?? "")
@@ -210,6 +221,27 @@ struct ReplaceRuleEditView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let seed {
+                    Section("根据选中文字创建规则") {
+                        LabeledContent("选中文字") { Text(seed.text).lineLimit(3) }
+                        LabeledContent("书名", value: seed.bookName)
+                        LabeledContent("书源", value: seed.sourceName)
+                        HStack {
+                            Text("匹配模式")
+                            Spacer()
+                            Button("完全匹配") {
+                                pattern = ReplaceRulePattern.exact(seed.text)
+                                isRegex = false
+                            }
+                            .buttonStyle(.bordered)
+                            Button("模糊匹配") {
+                                pattern = ReplaceRulePattern.fuzzy(seed.text)
+                                isRegex = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
                 Section("规则") {
                     TextField("名称", text: $name)
                     if !existingGroups.isEmpty {
@@ -245,6 +277,15 @@ struct ReplaceRuleEditView: View {
                     Text("目前只有\u{201C}作用于内容\u{201D}真正生效——净化章节标题是一个更大的改动（目录、书签、阅读进度里显示的标题都要跟着变），这次还没有做。")
                 }
                 Section {
+                    if let seed {
+                        HStack {
+                            Text("选择适用范围")
+                            Spacer()
+                            Button("本书") { scope = seed.bookName }.buttonStyle(.bordered)
+                            Button("书源") { scope = seed.sourceUrl }.buttonStyle(.bordered)
+                            Button("全部") { scope = "" }.buttonStyle(.bordered)
+                        }
+                    }
                     TextField("适用范围（书名或书源网址，留空则全部适用）", text: $scope)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -257,7 +298,7 @@ struct ReplaceRuleEditView: View {
                     Text("填书名或书源网址的一部分即可，比如\u{201C}斗破苍穹\u{201D}或\u{201C}example.com\u{201D}，多个用逗号隔开。")
                 }
             }
-            .navigationTitle(rule == nil ? "新建规则" : "编辑规则")
+            .navigationTitle(seed != nil ? "新增规则" : (rule == nil ? "新建规则" : "编辑规则"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

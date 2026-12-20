@@ -1017,8 +1017,20 @@ struct ReaderView: View {
             // still goes through `.add`, exactly like `ReplaceRuleListView`'s own "新建" flow.
             // Accepted, minor cosmetic mismatch: `ReplaceRuleEditView` shows "编辑规则" as its title
             // for any non-nil `rule`, including this seeded-but-unsaved one.
-            ReplaceRuleEditView(rule: ReplaceRule(name: "", pattern: paragraphMenuText, isRegex: false)) { newRule in
-                Task { try? await env.replaceRuleStore.add(newRule) }
+            // Seeded like the reference app's 「根据选中文字创建规则」: named after the text, in the
+            // 选中文字 group, limited to this book until changed.
+            let seedText = paragraphMenuText.trimmingCharacters(in: .whitespacesAndNewlines)
+            ReplaceRuleEditView(
+                rule: ReplaceRule(
+                    name: String(seedText.prefix(20)), group: "选中文字", pattern: ReplaceRulePattern.exact(seedText),
+                    isRegex: false, scope: bookTitle
+                ),
+                seed: .init(text: seedText, bookName: bookTitle, sourceName: source.bookSourceName, sourceUrl: source.bookSourceUrl)
+            ) { newRule in
+                Task {
+                    try? await env.replaceRuleStore.add(newRule)
+                    await load()
+                }
             }
         }
         .sheet(isPresented: $isShowingParagraphShareSheet) {

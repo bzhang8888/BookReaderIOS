@@ -116,3 +116,21 @@ public struct ReplaceRule: Codable, Equatable, Identifiable, Sendable {
         try container.encode(enabled, forKey: .enabled)
     }
 }
+
+/// Patterns for a rule made from selected reader text (the reference app's 「根据选中文字创建规则」).
+public enum ReplaceRulePattern {
+    /// 完全匹配: the text exactly as selected (used with `isRegex: false`).
+    public static func exact(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 模糊匹配: a regex that still matches when sites sprinkle spaces or line breaks between the
+    /// characters (a common anti-scraping trick in ad lines) -- each character escaped, any
+    /// whitespace allowed in between.
+    public static func fuzzy(_ text: String) -> String {
+        let characters = text.filter { !$0.isWhitespace }
+        return characters
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }
+            .joined(separator: "\\s*")
+    }
+}

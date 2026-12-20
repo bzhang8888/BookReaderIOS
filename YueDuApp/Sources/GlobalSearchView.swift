@@ -1099,8 +1099,17 @@ struct BookSourcePickerView: View {
     let group: GroupedSearchResult
     let resolveSource: (SearchResult) -> BookSource
 
+    @EnvironmentObject private var env: AppEnvironment
+    /// Sources turned off from this list (the reference app's ⊗ on each source chip) -- hidden
+    /// right away and disabled in the source library, so they stop showing up in searches.
+    @State private var disabledSourceUrls: Set<String> = []
+
+    private var visibleEntries: [SearchResult] {
+        group.entries.filter { !disabledSourceUrls.contains($0.bookSourceUrl) }
+    }
+
     var body: some View {
-        List(group.entries) { entry in
+        List(visibleEntries) { entry in
             NavigationLink {
                 BookDetailView(source: resolveSource(entry), searchResult: entry)
             } label: {
@@ -1117,9 +1126,28 @@ struct BookSourcePickerView: View {
                     compatibilityIssueCount: CapabilityScanner.scan(resolveSource(entry)).issues.count
                 )
             }
+            .swipeActions(edge: .trailing) {
+                Button(role: .destructive) {
+                    disable(entry)
+                } label: {
+                    Label("禁用书源", systemImage: "xmark.circle")
+                }
+            }
+            .contextMenu {
+                Button(role: .destructive) {
+                    disable(entry)
+                } label: {
+                    Label("禁用「\(entry.bookSourceName)」", systemImage: "xmark.circle")
+                }
+            }
         }
-        .navigationTitle(group.name)
+        .navigationTitle("\(group.name)(\(visibleEntries.count))")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func disable(_ entry: SearchResult) {
+        disabledSourceUrls.insert(entry.bookSourceUrl)
+        Task { try? await env.bookSourceStore.setEnabled(bookSourceUrl: entry.bookSourceUrl, enabled: false) }
     }
 }
 
