@@ -36,6 +36,9 @@ struct BackupSettingsView: View {
     @State private var isShowingLocalExportSheet = false
     @State private var localExportURL: URL?
     @State private var isShowingLocalImporter = false
+    /// Someone who changed their backup choices before 阅读时长记录 existed has a saved list without
+    /// it; it's switched on for them once, like it is for everyone else.
+    @AppStorage("backup.readingTimeOffered") private var readingTimeOffered = false
 
     private var enabledCategories: Set<BackupCategory> {
         Set(enabledCategoriesRaw.split(separator: ",").compactMap { BackupCategory(rawValue: String($0)) })
@@ -120,6 +123,11 @@ struct BackupSettingsView: View {
         }
         .fileImporter(isPresented: $isShowingLocalImporter, allowedContentTypes: [.json]) { result in
             Task { await importFromLocalFile(result) }
+        }
+        .onAppear {
+            guard !readingTimeOffered else { return }
+            readingTimeOffered = true
+            setCategory(.readingTime, enabled: true)
         }
     }
 
@@ -235,6 +243,11 @@ struct BackupSettingsView: View {
                 let items = try await env.rssFavoriteStore.all()
                 try await client.upload(path: BackupCategory.rssFavorites.fileName, content: try jsonString(items, encoder))
                 summary.append("RSS 收藏 \(items.count)")
+            }
+            if categories.contains(.readingTime) {
+                let items = try await env.readingTimeStore.all()
+                try await client.upload(path: BackupCategory.readingTime.fileName, content: try jsonString(items, encoder))
+                summary.append("阅读时长 \(items.count) 条")
             }
 
             statusMessage = "备份完成：" + summary.joined(separator: "，")
@@ -445,6 +458,17 @@ struct BackupSettingsView: View {
                     diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .appendDedup)
                 ))
             }
+            // A backup made before 阅读时长记录 existed has no such file -- skipped, not a failure.
+            if categories.contains(.readingTime),
+               let text = try? await client.download(path: BackupCategory.readingTime.fileName),
+               let items = try? decoder.decode([ReadingTimeEntry].self, from: Data(text.utf8)) {
+                plan.readingTime = items
+                let localIds = Set(try await env.readingTimeStore.all().map(\.id))
+                previews.append(RestoreCategoryPreview(
+                    category: .readingTime, remoteCount: items.count,
+                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
+                ))
+            }
 
             plan.previews = previews
             pendingRestore = plan
@@ -482,6 +506,7 @@ struct BackupSettingsView: View {
             if categories.contains(.coverGalleryGroups) { bundle.coverGalleryGroups = try await env.coverGalleryGroupStore.exportBackup() }
             if categories.contains(.shelfGroups) { bundle.shelfGroups = try await env.shelfGroupStore.all() }
             if categories.contains(.rssFavorites) { bundle.rssFavorites = try await env.rssFavoriteStore.all() }
+            if categories.contains(.readingTime) { bundle.readingTime = try await env.readingTimeStore.all() }
 
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
@@ -658,6 +683,14 @@ struct BackupSettingsView: View {
                     diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .appendDedup)
                 ))
             }
+            if let items = bundle.readingTime {
+                plan.readingTime = items
+                let localIds = Set(try await env.readingTimeStore.all().map(\.id))
+                previews.append(RestoreCategoryPreview(
+                    category: .readingTime, remoteCount: items.count,
+                    diff: RestorePreviewCalculator.diff(remoteIds: items.map(\.id), localIds: localIds, style: .upsert)
+                ))
+            }
 
             plan.previews = previews
             pendingRestore = plan
@@ -758,6 +791,11 @@ struct BackupSettingsView: View {
                 for item in items { try await env.rssFavoriteStore.add(item) }
                 summary.append("RSS 收藏 \(items.count)")
             }
+            if let items = plan.readingTime {
+                // Per day and book the larger count wins, so restoring twice never doubles it.
+                try await env.readingTimeStore.merge(items)
+                summary.append("阅读时长 \(items.count) 条")
+            }
 
             statusMessage = "恢复完成：" + summary.joined(separator: "，")
         } catch {
@@ -796,6 +834,7 @@ private struct LocalBackupBundle: Codable {
     var shelfGroups: [String]?
     var rssFavorites: [RssFavoriteArticle]?
     var coverGalleryGroups: CoverGalleryGroupStore.Backup?
+    var readingTime: [ReadingTimeEntry]?
 }
 
 private struct RestorePlan: Identifiable {
@@ -817,6 +856,7 @@ private struct RestorePlan: Identifiable {
     var shelfGroups: [String]?
     var rssFavorites: [RssFavoriteArticle]?
     var coverGalleryGroups: CoverGalleryGroupStore.Backup?
+    var readingTime: [ReadingTimeEntry]?
     var previews: [RestoreCategoryPreview] = []
 }
 

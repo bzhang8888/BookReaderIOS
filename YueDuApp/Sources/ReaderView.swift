@@ -90,6 +90,9 @@ struct ReaderView: View {
     /// 正文插图 opened full screen, and where the page's pictures are on screen (taps are handled
     /// centrally, so they're matched against these frames -- see `ChapterImageHitRegistry`).
     @State private var viewedImage: ViewedChapterImage?
+    /// 阅读时长: told about page turns, taps and read-aloud progress, saved every minute and when
+    /// the reader closes or the app leaves the foreground.
+    @State private var readingTime = ReadingTimeSession()
     @State private var imageHits = ChapterImageHitRegistry()
     @State private var isShowingContentEdit = false
     @State private var isShowingWebSearch = false
@@ -502,7 +505,10 @@ struct ReaderView: View {
                         }
                     },
                     onRequestNextChapter: { goTo(currentIndex + 1) },
-                    onPageChanged: { current, total in pagedPageProgress = (current, total) },
+                    onPageChanged: { current, total in
+                        pagedPageProgress = (current, total)
+                        noteReadingActivity()
+                    },
                     onFirstParagraphChanged: { pagedFirstParagraphIndex = $0 },
                     resolveTap: { resolvePagedTap(at: $0) },
                     imageSource: source,
@@ -596,7 +602,11 @@ struct ReaderView: View {
                     .transition(.opacity)
             }
         }
-        .onReceive(scheduleTimer) { scheduleTick = $0; saveReadingProgress() }
+        .onReceive(scheduleTimer) {
+            scheduleTick = $0
+            saveReadingProgress()
+            readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: bookAuthor ?? "")
+        }
         // `.overlay`, not `.safeAreaInset` -- real usage feedback: opening/closing the menu was
         // visibly shifting where the text sat on screen, because `.safeAreaInset` *reserves* space
         // for its content, shrinking the reading area (and reflowing every line in it) every time
@@ -1129,6 +1139,7 @@ struct ReaderView: View {
             // up given these are `@StateObject`s constructed before `self` exists to close over.
             readAloud.onReachedEnd = { advanceReadAloudToNextChapter() }
             httpReadAloud.onReachedEnd = { advanceReadAloudToNextChapter() }
+            noteReadingActivity()
             OrientationLock.mask = screenOrientationLock.mask
             OrientationLock.applyToActiveScene()
         }
@@ -1142,6 +1153,7 @@ struct ReaderView: View {
             pendingPageStepTask?.cancel()
             pendingPageStepTask = nil
             saveReadingProgress()
+            readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: bookAuthor ?? "", pause: true)
             // Matches Legado_Max's `BaseReadBookActivity` only ever calling `setOrientation()` on
             // itself -- leaving the reader hands orientation control back to whatever the rest of the
             // app (书架/发现/我的) uses, rather than the lock leaking into every other screen.
@@ -1163,6 +1175,9 @@ struct ReaderView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active {
                 saveReadingProgress()
+                readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: bookAuthor ?? "", pause: true)
+            } else {
+                readingTime.activity()
             }
         }
         .onChange(of: keepScreenOn) { _, newValue in
@@ -1188,6 +1203,7 @@ struct ReaderView: View {
         // (`readAloudCurrentParagraphIndex`) would silently scroll off-screen the moment speech moved
         // past whatever page was showing when playback started, with nothing bringing it back.
         .onChange(of: readAloudCurrentParagraphIndex) { _, newValue in
+            if isReadAloudSpeaking { noteReadingActivity() }
             guard isReadAloudSpeaking, !pageTurnStyle.isPaginated, let pageLayout else { return }
             let targetPage = pageLayout.pageIndex(forParagraphIndex: newValue)
             guard pageLayout.pages.indices.contains(targetPage), targetPage != currentPageIndexInChapter else { return }
@@ -1708,6 +1724,7 @@ struct ReaderView: View {
     /// a `GeometryReader`-measured local size, matching the same approximation already used for the
     /// scroll content's own sizing a few lines up in `body`.
     private func handleTap(at location: CGPoint) {
+        noteReadingActivity()
         if openTappedImage(at: location) { return }
         let screenSize = UIScreen.main.bounds.size
         let col = min(2, max(0, Int(location.x / (screenSize.width / 3))))
@@ -1718,6 +1735,7 @@ struct ReaderView: View {
     /// 翻页 modes' tap zones: page turns are handed back to the paged view (it owns the page and
     /// its animation), everything else is done here.
     private func resolvePagedTap(at location: CGPoint) -> PagedTapResult {
+        noteReadingActivity()
         if openTappedImage(at: location) { return .handled }
         let screen = UIScreen.main.bounds.size
         let zone = ReaderTapZoneGrid.zone(x: location.x, y: location.y, width: screen.width, height: screen.height)
@@ -1729,6 +1747,13 @@ struct ReaderView: View {
             perform(action)
             return .handled
         }
+    }
+
+    /// 阅读时长 counts while the reader is actually being used, in the foreground (read-aloud in
+    /// the background isn't counted).
+    private func noteReadingActivity() {
+        guard scenePhase == .active else { return }
+        readingTime.activity()
     }
 
     /// A tap on a 正文插图 opens it full screen (like Legado) -- only while the menu is hidden; with
@@ -2715,6 +2740,7 @@ struct ReaderView: View {
     private func stepToNextPage() -> Bool {
         if let pageLayout, currentPageIndexInChapter + 1 < pageLayout.pages.count {
             currentPageIndexInChapter += 1
+            noteReadingActivity()
             saveReadingProgress()
             return true
         }
@@ -2728,6 +2754,7 @@ struct ReaderView: View {
     private func stepToPreviousPage() -> Bool {
         if currentPageIndexInChapter > 0 {
             currentPageIndexInChapter -= 1
+            noteReadingActivity()
             saveReadingProgress()
             return true
         }

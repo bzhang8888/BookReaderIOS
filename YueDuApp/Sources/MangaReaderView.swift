@@ -49,6 +49,9 @@ struct MangaReaderView: View {
     /// chapter's `characterOffset` so reopening the book lands back on roughly the same page instead
     /// of always the first one.
     @State private var currentTopImageIndex = 0
+    /// 阅读时长 (see `ReaderView.readingTime`).
+    @State private var readingTime = ReadingTimeSession()
+    @Environment(\.scenePhase) private var scenePhase
 
     init(
         source: BookSource, bookUrl: String, tocUrl: String, chapters: [BookChapter], currentIndex: Int,
@@ -91,6 +94,7 @@ struct MangaReaderView: View {
             .onPreferenceChange(MangaImageTopOffsetKey.self) { offsets in
                 if let closest = offsets.min(by: { abs($0.value) < abs($1.value) }) {
                     currentTopImageIndex = closest.key
+                    if scenePhase == .active { readingTime.activity() }
                 }
             }
             .onChange(of: imageURLs) { _, newValue in
@@ -162,8 +166,22 @@ struct MangaReaderView: View {
         // on `.onDisappear`, same cadence rationale as `ReaderView.saveReadingProgress`'s doc comment,
         // just via a dedicated timer instead of piggybacking on that reader's eye-care schedule timer
         // (this reader has no eye-care feature to share one with).
-        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in saveReadingProgress() }
-        .onDisappear { saveReadingProgress() }
+        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in
+            saveReadingProgress()
+            readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: "")
+        }
+        .onAppear { readingTime.activity() }
+        .onDisappear {
+            saveReadingProgress()
+            readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: "", pause: true)
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                readingTime.activity()
+            } else {
+                readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: "", pause: true)
+            }
+        }
     }
 
     @ViewBuilder

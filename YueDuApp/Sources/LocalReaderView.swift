@@ -85,6 +85,9 @@ struct LocalReaderView: View {
     @State private var pendingResumeCharacterOffset: Int?
     @State private var pendingScrollToParagraph: Int?
     @State private var currentTopParagraphIndex = 0
+    /// 阅读时长 (see `ReaderView.readingTime`).
+    @State private var readingTime = ReadingTimeSession()
+    @Environment(\.scenePhase) private var scenePhase
     /// Top visible row id reported by `scrollPosition(id:)` (paragraph index, -1 = chapter heading).
     @State private var scrolledParagraphID: Int?
 
@@ -326,7 +329,10 @@ struct LocalReaderView: View {
                     onTapMiddle: {},
                     onRequestPreviousChapter: { goTo(currentIndex - 1, anchor: .last) },
                     onRequestNextChapter: { goTo(currentIndex + 1) },
-                    onPageChanged: { current, total in pagedPageProgress = (current, total) }
+                    onPageChanged: { current, total in
+                        pagedPageProgress = (current, total)
+                        if scenePhase == .active { readingTime.activity() }
+                    }
                 )
             } else {
         // `LazyVStack` + `scrollPosition(id:)` (Apple's "Creating performant scrollable stacks"
@@ -361,6 +367,7 @@ struct LocalReaderView: View {
         .onChange(of: scrolledParagraphID) { _, newValue in
             // -1 is the chapter heading; treat it as the first paragraph.
             if let newValue { currentTopParagraphIndex = max(newValue, 0) }
+            if scenePhase == .active { readingTime.activity() }
         }
             }
         }
@@ -378,7 +385,18 @@ struct LocalReaderView: View {
                     .allowsHitTesting(false)
             }
         }
-        .onReceive(scheduleTimer) { scheduleTick = $0; saveReadingProgress() }
+        .onReceive(scheduleTimer) {
+            scheduleTick = $0
+            saveReadingProgress()
+            readingTime.save(to: env.readingTimeStore, bookName: book.title, author: "")
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                readingTime.activity()
+            } else {
+                readingTime.save(to: env.readingTimeStore, bookName: book.title, author: "", pause: true)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
                 // Toggled by the "亮度" icon below, matching `ReaderView`'s equivalent (and the
@@ -593,6 +611,7 @@ struct LocalReaderView: View {
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = keepScreenOn
             startVolumeButtonPagingIfEnabled(proxy: scrollProxy)
+            readingTime.activity()
             OrientationLock.mask = screenOrientationLock.mask
             OrientationLock.applyToActiveScene()
         }
@@ -600,6 +619,7 @@ struct LocalReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             volumeButtonController.stop()
             saveReadingProgress()
+            readingTime.save(to: env.readingTimeStore, bookName: book.title, author: "", pause: true)
             OrientationLock.mask = .allButUpsideDown
             OrientationLock.applyToActiveScene()
         }
