@@ -216,6 +216,11 @@ struct RootView: View {
             guard !isUITesting else { return }
             _ = await OfficialSourceService.automaticSync(env: env)
         }
+        .task {
+            // 自动备份: one backup per launch when it's due (see `AutoBackup`).
+            guard !isUITesting else { return }
+            await AutoBackup.runIfDue(env: env)
+        }
         .appUpdateAlert($availableUpdate)
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -225,6 +230,9 @@ struct RootView: View {
                 if AppLockStore.isEnabled && !isUITesting { PrivacyCover.show() }
                 if newPhase == .background && AppLockStore.isEnabled {
                     isLocked = true
+                }
+                if newPhase == .background && !isUITesting {
+                    Task { await AutoBackup.runIfDue(env: env) }
                 }
             case .active:
                 PrivacyCover.hide()

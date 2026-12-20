@@ -28,6 +28,15 @@ enum BackupCategory: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Where 备份内容's switches are saved (automatic backups use the same choice).
+    static let enabledKey = "backup.enabledCategories"
+    static let defaultEnabledRaw = allCases.filter(\.defaultEnabled).map(\.rawValue).joined(separator: ",")
+
+    static func stored() -> Set<BackupCategory> {
+        let raw = UserDefaults.standard.string(forKey: enabledKey) ?? defaultEnabledRaw
+        return Set(raw.split(separator: ",").compactMap { BackupCategory(rawValue: String($0)) })
+    }
+
     var displayName: String {
         switch self {
         case .bookSources: return "书源"

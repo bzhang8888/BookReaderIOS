@@ -107,6 +107,15 @@ public struct WebDAVClient {
         }
     }
 
+    /// Removes a file (pruning old history backups). Already gone (404) counts as done.
+    public func delete(path: String) async throws {
+        let url = try resolvedURL(path)
+        let response = try await httpClient.fetch(HTTPRequest(url: url, method: "DELETE", headers: authHeaders()))
+        guard (200..<300).contains(response.statusCode) || response.statusCode == 404 else {
+            throw WebDAVClientError.unexpectedStatus(response.statusCode)
+        }
+    }
+
     private func authHeaders() -> [String: String] {
         let raw = "\(config.username):\(config.password)"
         let encoded = Data(raw.utf8).base64EncodedString()
