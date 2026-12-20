@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import UniformTypeIdentifiers
 import BookSourceModel
 import WebBookOrchestrator
 import Persistence
@@ -111,6 +112,8 @@ struct ReaderView: View {
     @State private var fontActivation = 0
     @State private var fontDownloadProgress: Double?
     @State private var backgroundPickerItem: PhotosPickerItem?
+    @State private var isImportingFont = false
+    @State private var customFontFamilies: [String] = []
     @AppStorage(ReaderSettingsKey.lineSpacing) private var lineSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.paragraphSpacing) private var paragraphSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.theme) private var theme: ReaderTheme = .day
@@ -1462,6 +1465,18 @@ struct ReaderView: View {
                         ForEach(ReaderFontOption.allCases) { option in
                             Text(option.displayName).tag(option.rawValue)
                         }
+                        ForEach(customFontFamilies, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+                    Divider()
+                    Button("导入字体…", systemImage: "square.and.arrow.down") { isImportingFont = true }
+                    if customFontFamilies.contains(fontName) {
+                        Button("删除当前字体", systemImage: "trash", role: .destructive) {
+                            ReaderCustomFonts.remove(family: fontName)
+                            fontName = ""
+                            customFontFamilies = ReaderCustomFonts.families()
+                        }
                     }
                 } label: {
                     panelPillLabel(ReaderFontOption.displayName(for: fontName), highlighted: !fontName.isEmpty)
@@ -1521,6 +1536,23 @@ struct ReaderView: View {
         .padding()
         .frame(maxWidth: .infinity)
         .background(.bar)
+        .onAppear { customFontFamilies = ReaderCustomFonts.families() }
+        .fileImporter(isPresented: $isImportingFont, allowedContentTypes: [.font]) { result in
+            switch result {
+            case .success(let url):
+                do {
+                    let family = try ReaderCustomFonts.importFont(from: url)
+                    customFontFamilies = ReaderCustomFonts.families()
+                    fontName = family
+                    fontActivation += 1
+                    showToast("已导入字体：\(family)")
+                } catch {
+                    showToast(error.localizedDescription)
+                }
+            case .failure(let error):
+                showToast(error.localizedDescription)
+            }
+        }
         .onChange(of: backgroundPickerItem) { _, item in
             guard let item else { return }
             Task {

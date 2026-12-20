@@ -11,6 +11,11 @@ struct YueDuApp: App {
     @AppStorage(ReaderSettingsKey.appAppearanceMode) private var appAppearanceMode: AppAppearanceMode = .system
     @AppStorage(ReaderSettingsKey.appAccentColorHex) private var appAccentColorHex: String = ""
 
+    init() {
+        // Fonts imported in the reader's 字体 menu are registered per process -- again every launch.
+        ReaderCustomFonts.registerAll()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

@@ -12,11 +12,15 @@ public enum MultiSourceSearchService {
         public var source: BookSource
         public var results: [SearchResult]
         public var errorDescription: String?
+        /// Set when the search was stopped by a 人机验证 challenge: the page to pass in the in-app
+        /// browser before searching this source again.
+        public var verificationURL: String?
 
-        public init(source: BookSource, results: [SearchResult], errorDescription: String? = nil) {
+        public init(source: BookSource, results: [SearchResult], errorDescription: String? = nil, verificationURL: String? = nil) {
             self.source = source
             self.results = results
             self.errorDescription = errorDescription
+            self.verificationURL = verificationURL
         }
     }
 
@@ -50,7 +54,14 @@ public enum MultiSourceSearchService {
                                 let results = try await SearchService.search(source: source, keyword: keyword, httpClient: httpClient)
                                 return SourceOutcome(source: source, results: results)
                             } catch {
-                                return SourceOutcome(source: source, results: [], errorDescription: FriendlyError.message(for: error))
+                                var verificationURL: String?
+                                if case let HTTPClientError.humanVerificationRequired(url, _)? = error as? HTTPClientError {
+                                    verificationURL = url
+                                }
+                                return SourceOutcome(
+                                    source: source, results: [], errorDescription: FriendlyError.message(for: error),
+                                    verificationURL: verificationURL
+                                )
                             }
                         }
                     }

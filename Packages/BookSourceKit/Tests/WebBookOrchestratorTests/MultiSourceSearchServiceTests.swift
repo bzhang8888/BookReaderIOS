@@ -50,6 +50,19 @@ private actor ConcurrencyTrackingHTTPClient: HTTPClient {
     }
 }
 
+/// Answers every request, except that one host replies with a 人机验证 challenge.
+private struct ChallengeHTTPClient: HTTPClient {
+    let challengedHost: String
+    let body: String
+
+    func fetch(_ request: HTTPRequest) async throws -> HTTPResponse {
+        if request.url.contains(challengedHost) {
+            throw HTTPClientError.humanVerificationRequired(url: request.url, userAgent: nil)
+        }
+        return HTTPResponse(finalURL: request.url, statusCode: 200, body: body)
+    }
+}
+
 final class MultiSourceSearchServiceTests: XCTestCase {
     private func makeSource(name: String, url: String) -> BookSource {
         var rule = SearchRule()
@@ -105,6 +118,23 @@ final class MultiSourceSearchServiceTests: XCTestCase {
         XCTAssertNil(workingOutcome.errorDescription)
         XCTAssertTrue(deadOutcome.results.isEmpty)
         XCTAssertNotNil(deadOutcome.errorDescription)
+    }
+
+    func testChallengedSourceCarriesThePageToVerify() async throws {
+        let guarded = makeSource(name: "Guarded", url: "https://guarded.example.com")
+        let normal = makeSource(name: "Normal", url: "https://normal.example.com")
+        let client = ChallengeHTTPClient(challengedHost: "guarded.example.com", body: html)
+
+        var outcomes: [MultiSourceSearchService.SourceOutcome] = []
+        for await outcome in MultiSourceSearchService.search(sources: [guarded, normal], keyword: "novel", httpClient: client) {
+            outcomes.append(outcome)
+        }
+        let guardedOutcome = try XCTUnwrap(outcomes.first { $0.source.bookSourceName == "Guarded" })
+        let normalOutcome = try XCTUnwrap(outcomes.first { $0.source.bookSourceName == "Normal" })
+        XCTAssertEqual(guardedOutcome.verificationURL, "https://guarded.example.com/search?wd=fixed")
+        XCTAssertNotNil(guardedOutcome.errorDescription)
+        XCTAssertNil(normalOutcome.verificationURL)
+        XCTAssertEqual(normalOutcome.results.count, 1)
     }
 
     func testCancellingTheConsumingTaskStopsBeforeAllSourcesComplete() async throws {

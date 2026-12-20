@@ -58,6 +58,7 @@ struct GlobalSearchView: View {
     @State private var engines: [WebSearchEngine] = WebSearchEngine.defaults
     @State private var webTarget: WebSearchTarget?
     @State private var isShowingScopePicker = false
+    @State private var isVerifyingChallenged = false
     @State private var isEditingLocalBooks = false
     @State private var pendingRemoval: LocalMatch?
     @FocusState private var isFieldFocused: Bool
@@ -495,6 +496,26 @@ struct GlobalSearchView: View {
                 ProgressView(value: Double(completedCount), total: Double(max(searchTotal, 1)))
                     .progressViewStyle(.linear)
             }
+            // Sources stopped by a 人机验证 used to just count as "failed"; pass them in the in-app
+            // browser one after another and each is searched again straight away.
+            if !challengedOutcomes.isEmpty {
+                Button {
+                    Task { await verifyChallengedSources() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isVerifyingChallenged {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.shield")
+                        }
+                        Text("\(challengedOutcomes.count) 个书源需要人机验证（\(challengedOutcomes.map(\.source.bookSourceName).prefix(3).joined(separator: "、"))\(challengedOutcomes.count > 3 ? "…" : "")），点这里逐个验证")
+                            .multilineTextAlignment(.leading)
+                    }
+                    .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .disabled(isVerifyingChallenged)
+            }
             if !scope.isAll || precisionSearch {
                 Text([scope.isAll ? nil : "范围：\(scope.displayName(in: sources))", precisionSearch ? "精准搜索" : nil]
                     .compactMap { $0 }.joined(separator: " · "))
@@ -505,6 +526,40 @@ struct GlobalSearchView: View {
         .sheet(isPresented: $isShowingFailedSources) {
             FailedSourcesListView(outcomes: failedOutcomes)
         }
+    }
+
+    private var challengedOutcomes: [MultiSourceSearchService.SourceOutcome] {
+        failedOutcomes.filter { $0.verificationURL != nil }
+    }
+
+    private func verifyChallengedSources() async {
+        isVerifyingChallenged = true
+        defer { isVerifyingChallenged = false }
+        for outcome in challengedOutcomes {
+            guard let url = outcome.verificationURL else { continue }
+            let request = HumanVerificationRequest(url: url, userAgent: outcome.source.parsedHeaders()["User-Agent"])
+            // Closing the browser without passing stops the round.
+            guard await WebVerificationCenter.shared.verify(request) else { break }
+            await searchAgain(outcome.source)
+        }
+    }
+
+    /// Re-runs the current search on one source and folds its results into the list.
+    private func searchAgain(_ source: BookSource) async {
+        let keyword = activeKeyword
+        let precise = precisionSearch
+        for await outcome in MultiSourceSearchService.search(sources: [source], keyword: keyword, httpClient: env.httpClient) {
+            failedOutcomes.removeAll { $0.source.bookSourceUrl == source.bookSourceUrl }
+            if outcome.errorDescription != nil {
+                failedOutcomes.append(outcome)
+            }
+            failedCount = failedOutcomes.count
+            let results = precise
+                ? outcome.results.filter { PrecisionSearchFilter.keeps(name: $0.name, author: $0.author, kind: $0.kind, keyword: keyword) }
+                : outcome.results
+            groups = SearchResultGrouper.merge(results, into: groups)
+        }
+        applyRanking()
     }
 
     private var summaryText: String {

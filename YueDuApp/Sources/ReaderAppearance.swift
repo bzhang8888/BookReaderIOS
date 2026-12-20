@@ -194,3 +194,81 @@ enum ReaderSpacingPreset: CaseIterable, Identifiable {
         }
     }
 }
+
+/// 导入字体: font files the user picked from 文件 (.ttf/.otf/.ttc), copied into Application Support
+/// and registered for this process -- again on every launch, since process-scoped registrations
+/// don't persist. Each shows up in the reader's 字体 menu under its family name.
+enum ReaderCustomFonts {
+    private static var directory: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Fonts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    enum ImportError: LocalizedError {
+        case unreadable, notAFont, registrationFailed(String)
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: return "读取不了这个文件"
+            case .notAFont: return "这个文件不是可用的字体（支持 ttf / otf / ttc）"
+            case .registrationFailed(let reason): return "字体注册失败：\(reason)"
+            }
+        }
+    }
+
+    /// Family names of every imported font, sorted.
+    static func families() -> [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return Array(Set(files.compactMap(familyName(of:)))).sorted()
+    }
+
+    /// Registers every imported font file -- call once at launch.
+    static func registerAll() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for file in files {
+            CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
+        }
+    }
+
+    /// Copies a picked file in, registers it, and returns its family name.
+    static func importFont(from source: URL) throws -> String {
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: source) else { throw ImportError.unreadable }
+        let destination = directory.appendingPathComponent(source.lastPathComponent)
+        try? FileManager.default.removeItem(at: destination)
+        guard (try? data.write(to: destination, options: .atomic)) != nil else { throw ImportError.unreadable }
+        guard let family = familyName(of: destination) else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ImportError.notAFont
+        }
+        if !UIFont.familyNames.contains(family) {
+            var error: Unmanaged<CFError>?
+            if !CTFontManagerRegisterFontsForURL(destination as CFURL, .process, &error) {
+                let reason = error?.takeRetainedValue().localizedDescription ?? "未知原因"
+                // Already registered under the same name counts as success.
+                if !UIFont.familyNames.contains(family) {
+                    try? FileManager.default.removeItem(at: destination)
+                    throw ImportError.registrationFailed(reason)
+                }
+            }
+        }
+        return family
+    }
+
+    /// Unregisters and deletes every file of this family.
+    static func remove(family: String) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where familyName(of: file) == family {
+            CTFontManagerUnregisterFontsForURL(file as CFURL, .process, nil)
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private static func familyName(of file: URL) -> String? {
+        guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor],
+              let first = descriptors.first else { return nil }
+        return CTFontDescriptorCopyAttribute(first, kCTFontFamilyNameAttribute) as? String
+    }
+}
