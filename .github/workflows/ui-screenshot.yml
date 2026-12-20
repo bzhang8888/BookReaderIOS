@@ -69,11 +69,24 @@ jobs:
           sleep 6
           xcrun simctl io "$DEVICE_ID" screenshot "screenshots/5-reader-toc-drawer.png"
 
+          # The online reader (ReaderView), scroll mode then a paged mode -- where every network-book
+          # feature lives. A crash here must fail the job, so check the app is still running.
+          for STYLE in scroll slide; do
+            xcrun simctl terminate "$DEVICE_ID" com.bzhang8888.yuedu || true
+            xcrun simctl launch "$DEVICE_ID" com.bzhang8888.yuedu -uiTestingScreen onlineReader -reader.pageTurnStyle "$STYLE"
+            sleep 8
+            xcrun simctl io "$DEVICE_ID" screenshot "screenshots/6-online-reader-${STYLE}.png"
+            if ! xcrun simctl spawn "$DEVICE_ID" launchctl list | grep -q "com.bzhang8888.yuedu"; then
+              echo "::error::The online reader crashed ($STYLE)"
+              exit 1
+            fi
+          done
+
       - name: Crash reports (on failure)
         if: failure()
         run: |
-          find ~/Library/Logs/DiagnosticReports -name "YueDu*" -newer build -print 2>/dev/null | head -5 | while read f; do
-            echo "=== $f"; head -c 6000 "$f"; echo
+          find ~/Library/Logs/DiagnosticReports -name "YueDu*" -print 2>/dev/null | head -5 | while read f; do
+            echo "=== $f"; head -c 20000 "$f"; echo
           done || true
 
       - name: Upload screenshots

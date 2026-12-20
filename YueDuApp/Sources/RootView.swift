@@ -81,6 +81,12 @@ struct RootView: View {
                 NavigationStack {
                     LocalReaderView(book: Self.uiTestingSeedBook, startWithTocOpen: true)
                 }
+            } else if uiTestingScreen == "onlineReader" {
+                // The online reader (`ReaderView`) -- every network-book feature lives there, and CI
+                // never opened it before; chapters come from a pre-filled cache, so no network.
+                NavigationStack {
+                    UITestingOnlineReader()
+                }
             } else if isLocked && !isUITesting {
                 AppLockView(onUnlock: { isLocked = false })
             } else {
@@ -403,7 +409,7 @@ struct RootView: View {
         }
     }
 
-    private static let uiTestingSeedBook = LocalBook(
+    fileprivate static let uiTestingSeedBook = LocalBook(
         title: "示例小说",
         chapters: [
             LocalChapter(
