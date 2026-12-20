@@ -19,7 +19,12 @@ public actor ShelfStore {
     public func addOrUpdate(_ book: ShelfBook) async throws -> [ShelfBook] {
         var books = try await all()
         if let idx = books.firstIndex(where: { $0.bookUrl == book.bookUrl }) {
-            books[idx] = book
+            var updated = book
+            // A caller rebuilding the entry (detail page, import) shouldn't knock the book out of
+            // its 手动排序 position or forget when it last updated.
+            if updated.order == nil { updated.order = books[idx].order }
+            if updated.latestChapterAt == nil { updated.latestChapterAt = books[idx].latestChapterAt }
+            books[idx] = updated
         } else {
             books.append(book)
         }
@@ -174,6 +179,17 @@ public actor ShelfStore {
 
     /// Pins/unpins one book -- `pinned: true` stamps the current time (so the most-recently-pinned
     /// book sorts first among other pinned ones), `false` clears it back to unpinned.
+    /// 手动排序: stores this order (book URLs, first = top) as each book's `order`; books not in the
+    /// list keep theirs.
+    public func setManualOrder(_ bookUrls: [String]) async throws {
+        var books = try await all()
+        let position = Dictionary(bookUrls.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        for index in books.indices {
+            if let order = position[books[index].bookUrl] { books[index].order = order }
+        }
+        try await store.save(books)
+    }
+
     public func setPinned(bookUrl: String, pinned: Bool) async throws {
         var books = try await all()
         guard let idx = books.firstIndex(where: { $0.bookUrl == bookUrl }) else { return }

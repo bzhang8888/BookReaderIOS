@@ -67,6 +67,9 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
     /// Legado's `latestChapterTime`, for sorting the shelf by 更新时间. `nil` until that first
     /// happens.
     public var latestChapterAt: Date?
+    /// Position in the 手动排序 shelf order (ascending; `nil` = never placed, sorted after the
+    /// placed ones by when they were added).
+    public var order: Int?
 
     public var id: String { bookUrl }
 
@@ -76,7 +79,8 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         addedAt: Date = Date(), groups: [String] = [], lastReadChapterIndex: Int? = nil,
         lastReadChapterTitle: String? = nil, lastReadCharacterOffset: Int = 0, lastReadAt: Date? = nil,
         totalChapterCount: Int? = nil, canUpdate: Bool? = nil, customName: String? = nil,
-        customAuthor: String? = nil, customIntro: String? = nil, pinnedAt: Date? = nil, latestChapterAt: Date? = nil
+        customAuthor: String? = nil, customIntro: String? = nil, pinnedAt: Date? = nil, latestChapterAt: Date? = nil,
+        order: Int? = nil
     ) {
         self.bookSourceUrl = bookSourceUrl
         self.bookUrl = bookUrl
@@ -99,6 +103,7 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         self.customIntro = customIntro
         self.pinnedAt = pinnedAt
         self.latestChapterAt = latestChapterAt
+        self.order = order
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -107,7 +112,7 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         // not the JSON key, so a re-saved file doesn't leave a stale duplicate key behind.
         case groups = "group"
         case lastReadChapterIndex, lastReadChapterTitle, lastReadCharacterOffset, lastReadAt
-        case totalChapterCount, canUpdate, customName, customAuthor, customIntro, pinnedAt, latestChapterAt
+        case totalChapterCount, canUpdate, customName, customAuthor, customIntro, pinnedAt, latestChapterAt, order
     }
 
     public init(from decoder: Decoder) throws {
@@ -143,6 +148,7 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         customIntro = try container.decodeIfPresent(String.self, forKey: .customIntro)
         pinnedAt = try container.decodeIfPresent(Date.self, forKey: .pinnedAt)
         latestChapterAt = try container.decodeIfPresent(Date.self, forKey: .latestChapterAt)
+        order = try container.decodeIfPresent(Int.self, forKey: .order)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -168,6 +174,7 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(customIntro, forKey: .customIntro)
         try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
         try container.encodeIfPresent(latestChapterAt, forKey: .latestChapterAt)
+        try container.encodeIfPresent(order, forKey: .order)
     }
 }
 

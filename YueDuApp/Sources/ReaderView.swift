@@ -2119,7 +2119,7 @@ struct ReaderView: View {
                 lastReadAt: existing.lastReadAt,
                 totalChapterCount: newChapters.count,
                 customName: existing.customName, customAuthor: existing.customAuthor, customIntro: existing.customIntro,
-                pinnedAt: existing.pinnedAt
+                pinnedAt: existing.pinnedAt, latestChapterAt: existing.latestChapterAt, order: existing.order
             )
             try? await env.shelfStore.remove(bookUrl: oldBookUrl)
             try? await env.shelfStore.addOrUpdate(updated)

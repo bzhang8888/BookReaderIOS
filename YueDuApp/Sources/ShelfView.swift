@@ -3,31 +3,14 @@ import BookSourceModel
 import WebBookOrchestrator
 import Persistence
 
-/// Matches Legado_Max's real `AppConfig.bookshelfSort` options 0/2/3 (its "最近阅读"/"书名"/
-/// "手动" -- this app has no drag-to-reorder shelf yet, so "手动" isn't offered) plus "加入时间"
-/// in place of Legado's "最近更新" (option 1, `latestChapterTime`): this app's `ShelfBook` has no
-/// persisted "when was a new chapter last detected" timestamp (`checkForUpdates`/
-/// `updateTotalChapterCount` only ever store the current count, not when it last changed), so
-/// sorting by that isn't something this data actually supports yet -- `addedAt` is a real stored
-/// field that gives a still-useful "newest additions first" ordering without inventing a field.
-private enum ShelfSortOption: String, CaseIterable, Identifiable {
-    case recentlyRead, name, recentlyAdded
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .recentlyRead: return "最近阅读"
-        case .name: return "书名"
-        case .recentlyAdded: return "加入时间"
-        }
-    }
-}
-
 struct ShelfView: View {
     @EnvironmentObject private var env: AppEnvironment
     @State private var books: [ShelfBook] = []
-    @AppStorage("shelf.sortOption") private var sortOption: ShelfSortOption = .recentlyRead
+    /// `ShelfSort` raw value (same key and raw values as the old three-option sort).
+    @AppStorage("shelf.sortOption") private var sortRaw = ShelfSort.recentlyRead.rawValue
+    private var sortOption: ShelfSort { ShelfSort(stored: sortRaw) }
+    /// 手动排序's drag mode (list only; shows drag handles).
+    @State private var isReordering = false
     @AppStorage(ShelfDisplaySettings.groupModeKey) private var groupMode: ShelfGroupDisplayMode = .sections
     @AppStorage(ShelfDisplaySettings.selectedTabKey) private var selectedTabRaw = ShelfGroupTab.all.rawValue
     @AppStorage(ShelfDisplaySettings.showCoverKey) private var showCover = true
@@ -346,7 +329,7 @@ struct ShelfView: View {
                 "书架是空的", systemImage: "books.vertical",
                 description: Text("点右上角搜索图标找一本书，加入书架")
             )
-        } else if groupMode == .sections && hasAnyGroup {
+        } else if groupMode == .sections && hasAnyGroup && !isReordering {
             ForEach(groupedSections, id: \.key) { section in
                 Section(header: Text(section.key)) {
                     ForEach(section.books) { book in
@@ -356,11 +339,17 @@ struct ShelfView: View {
                 }
             }
         } else {
-            let shown = visibleBooks
+            let shown = isReordering && groupMode == .sections ? books : visibleBooks
+            if isReordering {
+                Text("按住右边的 ≡ 上下拖动，放到想要的位置。置顶的书始终排在最前面。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             ForEach(shown) { book in
                 bookRow(book)
             }
-            .onDelete(perform: isSelecting ? nil : { offsets in delete(offsets.map { shown[$0] }) })
+            .onDelete(perform: (isSelecting || isReordering) ? nil : { offsets in delete(offsets.map { shown[$0] }) })
+            .onMove(perform: isReordering ? { source, destination in move(shown, from: source, to: destination) } : nil)
             if shown.isEmpty {
                 Text("这个分组里还没有书").foregroundStyle(.secondary)
             }
@@ -370,7 +359,7 @@ struct ShelfView: View {
     /// 列表 or 网格 (书架显示设置 → 布局).
     @ViewBuilder
     private var shelfContainer: some View {
-        if layout.isGrid && !books.isEmpty {
+        if layout.isGrid && !books.isEmpty && !isReordering {
             ScrollView {
                 shelfGridContent
                     .padding(.horizontal, 12)
@@ -380,6 +369,7 @@ struct ShelfView: View {
             List {
                 shelfListContent
             }
+            .environment(\.editMode, .constant(isReordering ? .active : .inactive))
         }
     }
 
@@ -553,11 +543,16 @@ struct ShelfView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Button(isSelecting ? "完成" : "选择") {
-                isSelecting.toggle()
-                if !isSelecting { selectedBookUrls.removeAll() }
+            if isReordering {
+                Button("完成") { isReordering = false }
+                    .fontWeight(.semibold)
+            } else {
+                Button(isSelecting ? "完成" : "选择") {
+                    isSelecting.toggle()
+                    if !isSelecting { selectedBookUrls.removeAll() }
+                }
+                .disabled(books.isEmpty)
             }
-            .disabled(books.isEmpty)
         }
         ToolbarItem(placement: .primaryAction) {
             NavigationLink {
@@ -633,9 +628,9 @@ struct ShelfView: View {
                 Label("书架显示设置", systemImage: "slider.horizontal.3")
             }
             Menu {
-                ForEach(ShelfSortOption.allCases) { option in
+                ForEach(ShelfSort.allCases) { option in
                     Button {
-                        sortOption = option
+                        sortRaw = option.rawValue
                         books = sorted(books)
                     } label: {
                         if sortOption == option {
@@ -644,6 +639,17 @@ struct ShelfView: View {
                             Text(option.displayName)
                         }
                     }
+                }
+                if sortOption == .manual {
+                    Divider()
+                    Button {
+                        isSelecting = false
+                        selectedBookUrls.removeAll()
+                        isReordering = true
+                    } label: {
+                        Label("拖动调整顺序", systemImage: "line.3.horizontal")
+                    }
+                    .disabled(books.count < 2)
                 }
             } label: {
                 Label("排序", systemImage: "arrow.up.arrow.down")
@@ -960,16 +966,19 @@ struct ShelfView: View {
     /// `groupedSections` buckets from this already-sorted list in order, so pinned books also lead
     /// within each group section, not just in the flat list.
     private func sorted(_ list: [ShelfBook]) -> [ShelfBook] {
-        let ordered: [ShelfBook]
-        switch sortOption {
-        case .recentlyRead:
-            ordered = list.sorted { ($0.lastReadAt ?? $0.addedAt) > ($1.lastReadAt ?? $1.addedAt) }
-        case .name:
-            ordered = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .recentlyAdded:
-            ordered = list.sorted { $0.addedAt > $1.addedAt }
-        }
-        return ordered.pinnedFirst()
+        sortOption.sorted(list)
+    }
+
+    /// 手动排序 drag: the visible books take their new order (other groups' books keep their
+    /// places), saved as each book's `order`.
+    private func move(_ visible: [ShelfBook], from source: IndexSet, to destination: Int) {
+        let newOrder = ShelfSort.reorder(
+            all: books.map(\.bookUrl), visible: visible.map(\.bookUrl), from: source, to: destination
+        )
+        var byUrl = Dictionary(books.map { ($0.bookUrl, $0) }, uniquingKeysWith: { first, _ in first })
+        for (index, url) in newOrder.enumerated() { byUrl[url]?.order = index }
+        books = newOrder.compactMap { byUrl[$0] }
+        Task { try? await env.shelfStore.setManualOrder(newOrder) }
     }
 
     private func runPendingAction() {
@@ -1283,7 +1292,7 @@ struct ShelfView: View {
             lastReadAt: oldBook.lastReadAt,
             canUpdate: oldBook.canUpdate,
             customName: oldBook.customName, customAuthor: oldBook.customAuthor, customIntro: oldBook.customIntro,
-            pinnedAt: oldBook.pinnedAt
+            pinnedAt: oldBook.pinnedAt, latestChapterAt: oldBook.latestChapterAt, order: oldBook.order
         )
         try? await env.shelfStore.remove(bookUrl: oldBook.bookUrl)
         try? await env.shelfStore.addOrUpdate(newBook)

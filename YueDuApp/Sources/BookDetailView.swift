@@ -1014,7 +1014,7 @@ struct BookDetailView: View {
                 lastReadAt: existing.lastReadAt,
                 totalChapterCount: previewChapters.isEmpty ? nil : previewChapters.count,
                 customName: existing.customName, customAuthor: existing.customAuthor, customIntro: existing.customIntro,
-                pinnedAt: existing.pinnedAt
+                pinnedAt: existing.pinnedAt, latestChapterAt: existing.latestChapterAt, order: existing.order
             )
             try? await env.shelfStore.remove(bookUrl: oldBookUrl)
             try? await env.shelfStore.addOrUpdate(updated)
