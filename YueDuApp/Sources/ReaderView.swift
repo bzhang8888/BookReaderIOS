@@ -65,6 +65,7 @@ struct ReaderView: View {
     /// Set when opened through the shelf's 听书: read-aloud starts as soon as the first chapter
     /// has loaded, from the saved position.
     @State private var pendingAutoReadAloud = false
+    @State private var isShowingPagedBookInfo = false
     @State private var isShowingChapterWebPage = false
     /// 选择文字: the chapter shown in a selectable text view, and what was picked there -- run once
     /// that sheet has closed.
@@ -471,7 +472,15 @@ struct ReaderView: View {
                     pageJumpRequest: $pageJumpRequest,
                     touchSlop: touchSlop,
                     onTapMiddle: { isChromeVisible.toggle() },
-                    onRequestPreviousChapter: { goTo(currentIndex - 1, anchor: .last) },
+                    onRequestPreviousChapter: {
+                        // Paging back past chapter 1's first page shows the book's own page, same
+                        // as scrolling up past it in scroll mode.
+                        if currentIndex == 0 {
+                            withAnimation(.easeInOut(duration: 0.25)) { isShowingPagedBookInfo = true }
+                        } else {
+                            goTo(currentIndex - 1, anchor: .last)
+                        }
+                    },
                     onRequestNextChapter: { goTo(currentIndex + 1) },
                     onPageChanged: { current, total in pagedPageProgress = (current, total) }
                 )
@@ -520,6 +529,32 @@ struct ReaderView: View {
                 Color(red: 1, green: 0.65, blue: 0.2)
                     .opacity(eyeCareIntensity * 0.35)
                     .allowsHitTesting(false)
+            }
+        }
+        // 翻页 modes: the book-info page in front of chapter 1, covering the page until it's
+        // tapped or swiped forward.
+        .overlay {
+            if isShowingPagedBookInfo && pageTurnStyle.isPaginated {
+                GeometryReader { geo in
+                    ScrollView {
+                        bookInfoPage(size: CGSize(
+                            width: max(geo.size.width - pageMarginLeading - pageMarginTrailing, 0),
+                            height: max(geo.size.height - pageMarginTop - pageMarginBottom, 0)
+                        ))
+                        .padding(EdgeInsets(top: pageMarginTop, leading: pageMarginLeading, bottom: pageMarginBottom, trailing: pageMarginTrailing))
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .background {
+                    ReaderBackgroundView(color: theme.backgroundColor(for: colorScheme, customBackground: Color(hex: customThemeBackgroundHex)))
+                        .ignoresSafeArea()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { hidePagedBookInfo() }
+                .gesture(DragGesture(minimumDistance: 30).onEnded { value in
+                    if value.translation.width < -40 || value.translation.height < -40 { hidePagedBookInfo() }
+                })
+                .transition(.move(edge: .leading))
             }
         }
         // Short confirmations (缓存完成 ...). The floating 刷新/换源/缓存/听 row lives in the bottom
@@ -1827,6 +1862,10 @@ struct ReaderView: View {
         }
     }
 
+    private func hidePagedBookInfo() {
+        withAnimation(.easeInOut(duration: 0.25)) { isShowingPagedBookInfo = false }
+    }
+
     /// Which paragraph of the current chapter contains this character offset.
     private func paragraphIndex(atCharacterOffset offset: Int) -> Int {
         var running = 0
@@ -2296,7 +2335,10 @@ struct ReaderView: View {
                     .padding(.top, 8)
             }
             Spacer(minLength: 24)
-            Label("上滑开始阅读", systemImage: "chevron.up")
+            Label(
+                pageTurnStyle.isPaginated ? "点一下或向左滑开始阅读" : "上滑开始阅读",
+                systemImage: pageTurnStyle.isPaginated ? "chevron.left" : "chevron.up"
+            )
                 .font(.caption)
                 .foregroundStyle(textColor.opacity(0.45))
                 .padding(.bottom, 24)
