@@ -29,6 +29,10 @@ struct ExploreView: View {
     @State private var isAddingAllToShelf = false
     @State private var isShowingPageJump = false
     @State private var pageJumpText = ""
+    @State private var isShowingSourcePicker = false
+    /// The source last browsed (opened again next time) and the few before it (picker's 最近用过).
+    @AppStorage("explore.lastSourceUrl") private var lastSourceUrl = ""
+    @AppStorage("explore.recentSourceUrls") private var recentSourceUrlsRaw = ""
 
     var body: some View {
         NavigationStack {
@@ -71,6 +75,14 @@ struct ExploreView: View {
             }
             .task { await reloadSources() }
             .refreshable { await reloadSources() }
+            .sheet(isPresented: $isShowingSourcePicker) {
+                ExploreSourcePickerView(
+                    sources: sources, selectedUrl: selectedSource?.bookSourceUrl,
+                    recentUrls: SourcePicking.decode(recentSourceUrlsRaw)
+                ) { source in
+                    Task { await selectSource(source) }
+                }
+            }
             .alert("跳转到第几页", isPresented: $isShowingPageJump) {
                 TextField("页码", text: $pageJumpText)
                     .keyboardType(.numberPad)
@@ -117,29 +129,19 @@ struct ExploreView: View {
     }
 
     private var sourcePickerMenu: some View {
-        Menu {
-            ForEach(sources) { source in
-                Button {
-                    Task { await selectSource(source) }
-                } label: {
-                    if source.bookSourceUrl == selectedSource?.bookSourceUrl {
-                        Label(source.bookSourceName, systemImage: "checkmark")
-                    } else {
-                        Text(source.bookSourceName)
-                    }
-                }
-            }
+        Button {
+            isShowingSourcePicker = true
         } label: {
             HStack(spacing: 4) {
-                Text(selectedSource?.bookSourceName ?? "发现").font(.headline)
+                Text(selectedSource?.bookSourceName ?? "发现").font(.headline).lineLimit(1)
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .foregroundStyle(.primary)
         }
+        .disabled(sources.isEmpty)
+        .accessibilityLabel("选择书源")
     }
 
-    /// One row of categories you can swipe through, or -- with the ⌄ button at its end, like the
-    /// reference app's explore page -- all of them at once, wrapped onto as many lines as needed.
     @ViewBuilder
     private var categoryChipsRow: some View {
         if !kinds.isEmpty {
@@ -294,8 +296,8 @@ struct ExploreView: View {
         if let selectedSource, sources.contains(where: { $0.bookSourceUrl == selectedSource.bookSourceUrl }) {
             return
         }
-        if let first = sources.first {
-            await selectSource(first)
+        if let last = sources.first(where: { $0.bookSourceUrl == lastSourceUrl }) ?? sources.first {
+            await selectSource(last)
         } else {
             selectedSource = nil
             kinds = []
@@ -311,6 +313,10 @@ struct ExploreView: View {
 
     private func selectSource(_ source: BookSource) async {
         selectedSource = source
+        lastSourceUrl = source.bookSourceUrl
+        recentSourceUrlsRaw = SourcePicking.encode(
+            SourcePicking.remembering(source.bookSourceUrl, in: SourcePicking.decode(recentSourceUrlsRaw))
+        )
         // A JS exploreUrl may make network calls while it runs, so resolve off the main actor.
         let resolved = await Task.detached(priority: .userInitiated) { SourceFetcher.exploreKinds(for: source) }.value
         guard selectedSource?.bookSourceUrl == source.bookSourceUrl else { return }
