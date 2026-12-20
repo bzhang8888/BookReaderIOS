@@ -66,6 +66,9 @@ struct ReaderView: View {
     /// has loaded, from the saved position.
     @State private var pendingAutoReadAloud = false
     @State private var isShowingPagedBookInfo = false
+    /// Chapter titles as shown (作用于标题 purification rules applied), aligned with `chapters`;
+    /// empty when no title rule applies. Stored titles stay untouched.
+    @State private var displayTitles: [String] = []
     @AppStorage(ReaderSettingsKey.promptAddToShelfOnExit) private var promptAddToShelfOnExit = true
     /// Whether this book is on the shelf -- reading progress is only saved for shelved books, so
     /// leaving an unshelved one asks first (`requestExit`).
@@ -727,7 +730,7 @@ struct ReaderView: View {
             }
         }
         let stage2 = stage1
-            .navigationTitle(chapter.title)
+            .navigationTitle(displayTitle(at: currentIndex))
             .navigationBarTitleDisplayMode(.inline)
         // Permanently hidden (not conditional on `isChromeVisible`) -- a custom `.overlay(alignment:
         // .top)` below draws the same buttons instead. Toggling the *native* bar's visibility was
@@ -759,7 +762,7 @@ struct ReaderView: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    Text(chapter.title)
+                    Text(displayTitle(at: currentIndex))
                         .font(.headline)
                         .lineLimit(1)
                     Spacer()
@@ -877,7 +880,7 @@ struct ReaderView: View {
                 // readout stays up top even with the rest of the menu gone (paired with the
                 // symmetric bottom-edge footer below).
                 HStack {
-                    Text(chapter.title)
+                    Text(displayTitle(at: currentIndex))
                         .lineLimit(1)
                     Spacer()
                     Text(bookTitle)
@@ -1391,11 +1394,11 @@ struct ReaderView: View {
         if isUsingHttpTTS, let engine = httpTTSEngines.first(where: { $0.id == selectedHttpTTSEngineID }) {
             httpReadAloud.start(
                 paragraphs: paragraphs, engine: engine, cache: env.httpTTSCache,
-                bookTitle: bookTitle, chapterTitle: chapter.title, startIndex: startIndex
+                bookTitle: bookTitle, chapterTitle: displayTitle(at: currentIndex), startIndex: startIndex
             )
         } else {
             readAloud.setRate(Float(readAloudRate))
-            readAloud.start(paragraphs: paragraphs, bookTitle: bookTitle, chapterTitle: chapter.title, startIndex: startIndex)
+            readAloud.start(paragraphs: paragraphs, bookTitle: bookTitle, chapterTitle: displayTitle(at: currentIndex), startIndex: startIndex)
         }
     }
 
@@ -1433,11 +1436,11 @@ struct ReaderView: View {
         if wasUsingHttpTTS, let httpEngine {
             httpReadAloud.start(
                 paragraphs: newParagraphs, engine: httpEngine, cache: env.httpTTSCache,
-                bookTitle: bookTitle, chapterTitle: preview.title
+                bookTitle: bookTitle, chapterTitle: displayTitle(at: preview.index)
             )
         } else {
             readAloud.setRate(Float(readAloudRate))
-            readAloud.start(paragraphs: newParagraphs, bookTitle: bookTitle, chapterTitle: preview.title)
+            readAloud.start(paragraphs: newParagraphs, bookTitle: bookTitle, chapterTitle: displayTitle(at: preview.index))
         }
     }
 
@@ -1916,6 +1919,23 @@ struct ReaderView: View {
         )
         try? await env.shelfStore.addOrUpdate(book)
         isBookInShelf = true
+    }
+
+    /// The title shown for the chapter at this position (see `displayTitles`).
+    private func displayTitle(at index: Int) -> String {
+        if displayTitles.indices.contains(index), displayTitles.count == chapters.count { return displayTitles[index] }
+        return chapters.indices.contains(index) ? chapters[index].title : ""
+    }
+
+    /// Runs the whole TOC through the 作用于标题 rules (once per chapter load; a no-op when no
+    /// title rule applies to this book).
+    private func refreshDisplayTitles(rules: [ReplaceRule]) async {
+        let titles = chapters.map(\.title)
+        let bookName = bookTitle
+        let sourceUrl = source.bookSourceUrl
+        displayTitles = await Task.detached(priority: .userInitiated) {
+            ReplaceRuleApplier.displayTitles(rules, titles: titles, bookName: bookName, sourceUrl: sourceUrl)
+        }.value
     }
 
     /// Which paragraph of the current chapter contains this character offset.
@@ -2485,7 +2505,7 @@ struct ReaderView: View {
         let target = currentPageIndexInChapter + relativeIndex
         if let pageLayout, pageLayout.pages.indices.contains(target) {
             return ResolvedPage(
-                layout: pageLayout, pageIndex: target, chapterIndex: chapter.index, chapterTitle: chapter.title,
+                layout: pageLayout, pageIndex: target, chapterIndex: chapter.index, chapterTitle: displayTitle(at: currentIndex),
                 isFirstPageOfChapter: target == 0,
                 isCurrentChapter: true
             )
@@ -2494,7 +2514,7 @@ struct ReaderView: View {
             let idx = layout.pages.count + target
             guard layout.pages.indices.contains(idx) else { return nil }
             return ResolvedPage(
-                layout: layout, pageIndex: idx, chapterIndex: preview.index, chapterTitle: preview.title,
+                layout: layout, pageIndex: idx, chapterIndex: preview.index, chapterTitle: displayTitle(at: preview.index),
                 isFirstPageOfChapter: idx == 0,
                 isCurrentChapter: false
             )
@@ -2503,7 +2523,7 @@ struct ReaderView: View {
             let idx = target - pageLayout.pages.count
             guard layout.pages.indices.contains(idx) else { return nil }
             return ResolvedPage(
-                layout: layout, pageIndex: idx, chapterIndex: preview.index, chapterTitle: preview.title,
+                layout: layout, pageIndex: idx, chapterIndex: preview.index, chapterTitle: displayTitle(at: preview.index),
                 isFirstPageOfChapter: idx == 0,
                 isCurrentChapter: false
             )
@@ -2889,6 +2909,7 @@ struct ReaderView: View {
             text = applyChineseConversion(purified.result)
             matchedReplaceRules = purified.matchedRules
             highlightRules = (try? await env.highlightRuleStore.enabled()) ?? []
+            await refreshDisplayTitles(rules: replaceRules)
             try? await env.shelfStore.updateProgress(
                 bookUrl: bookUrl, chapterIndex: chapter.index, chapterTitle: chapter.title, characterOffset: 0
             )

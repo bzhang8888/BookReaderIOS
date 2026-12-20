@@ -122,6 +122,12 @@ struct LocalReaderView: View {
     }
 
     private var chapter: LocalChapter { book.chapters[currentIndex] }
+    /// Chapter titles as shown, with 作用于标题 purification rules applied (empty = none apply).
+    @State private var displayTitles: [String] = []
+    private var displayedChapterTitle: String {
+        displayTitles.indices.contains(currentIndex) && displayTitles.count == book.chapters.count
+            ? displayTitles[currentIndex] : chapter.title
+    }
     private var paragraphs: [String] { purifiedText.components(separatedBy: "\n") }
     @State private var purifiedText: String = ""
 
@@ -316,7 +322,7 @@ struct LocalReaderView: View {
         // paragraph id only when it actually changes.
         ScrollView {
             LazyVStack(alignment: .leading, spacing: paragraphSpacing) {
-                chapterHeading(chapter.title)
+                chapterHeading(displayedChapterTitle)
                     .id(-1)
 
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
@@ -441,7 +447,7 @@ struct LocalReaderView: View {
             .padding()
             .background(.bar)
         }
-        .navigationTitle(chapter.title)
+        .navigationTitle(displayedChapterTitle)
         .navigationBarTitleDisplayMode(.inline)
         // Matches `ReaderView`'s same fix -- without this, the main app's 书架/发现/订阅/我的 tab
         // bar stayed visible underneath this reader's own bottom chrome.
@@ -750,6 +756,11 @@ struct LocalReaderView: View {
         purifiedText = applyChineseConversion(purified.result)
         matchedReplaceRules = purified.matchedRules
         highlightRules = (try? await env.highlightRuleStore.enabled()) ?? []
+        let titles = book.chapters.map(\.title)
+        let bookName = book.title
+        displayTitles = await Task.detached(priority: .userInitiated) {
+            ReplaceRuleApplier.displayTitles(replaceRules, titles: titles, bookName: bookName, sourceUrl: "")
+        }.value
         try? await env.localBookStore.updateProgress(id: book.id, chapterIndex: currentIndex)
         isCurrentChapterBookmarked = (try? await env.bookmarkStore.isBookmarked(
             bookIdentifier: book.id, chapterIndex: currentIndex
