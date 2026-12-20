@@ -101,6 +101,7 @@ struct ReaderStyleSheet: View {
 /// points once the drawer tab existed.
 struct ReaderMoreSettingsSheet: View {
     @AppStorage(ReaderSettingsKey.keepScreenOn) private var keepScreenOn: Bool = true
+    @AppStorage(ReaderSettingsKey.promptAddToShelfOnExit) private var promptAddToShelfOnExit = true
     @AppStorage(ReaderSettingsKey.readAloudRate) private var readAloudRate: Double = 0.5
     @AppStorage(ReaderSettingsKey.readAloudVoiceIdentifier) private var readAloudVoiceIdentifier = ""
     @AppStorage(ReaderSettingsKey.chineseConversion) private var chineseConversion: ChineseConversionMode = .off
@@ -190,6 +191,7 @@ struct ReaderMoreSettingsSheet: View {
 
                 Section {
                     Toggle("阅读时屏幕常亮", isOn: $keepScreenOn)
+                    Toggle("退出时提示放入书架", isOn: $promptAddToShelfOnExit)
                     Toggle("音量键翻页", isOn: $volumeKeyPageEnabled)
                     if pageTurnStyle.isPaginated {
                         // Previously this row just vanished with no explanation once the user

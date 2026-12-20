@@ -225,7 +225,7 @@
 - [ ] [P2] URL 访问记录、下载管理
 
 ### iOS 系统集成
-- [ ] **[P1] 从「文件」/ 微信 / 邮件「用拾光打开」.txt / .epub / .pdf / .json**（`CFBundleDocumentTypes`）
+- [x] **[P1] 从「文件」/ 微信 / 邮件「用拾光打开」.txt / .epub / .pdf / .json**（`CFBundleDocumentTypes`）—— 已做：`OpenedFileClassifier`（包里有测试）按扩展名和内容判断，小说走导入预览，书源走勾选预览，其他规则确认后导入，书单进导入书单页；应用锁开着时解锁后再处理
 - [ ] [P2] 主屏幕小组件「继续阅读 / 最近在读」
 - [ ] [P2] 分享扩展：Safari 分享网页 → 加入书架 / 网页转书
 - [ ] [P2] 主屏图标长按快捷菜单、快捷指令 / Siri（继续阅读、开始听书）、Spotlight 搜书

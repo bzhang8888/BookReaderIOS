@@ -204,6 +204,8 @@ enum ReaderSettingsKey {
     static let paragraphSpacing = "reader.paragraphSpacing"
     static let theme = "reader.theme"
     static let keepScreenOn = "reader.keepScreenOn"
+    /// 退出阅读时，书不在书架上就问要不要放入（Legado `showAddToShelfAlert`，默认开）。
+    static let promptAddToShelfOnExit = "reader.promptAddToShelfOnExit"
     /// 0.0...1.0, matches `AVSpeechUtterance.rate`'s range (`AVSpeechUtteranceDefaultSpeechRate`
     /// is 0.5) -- stored as a plain Double since `@AppStorage` doesn't support Float directly.
     static let readAloudRate = "reader.readAloudRate"

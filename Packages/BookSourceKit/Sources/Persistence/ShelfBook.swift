@@ -170,3 +170,24 @@ public struct ShelfBook: Codable, Equatable, Identifiable, Sendable {
         try container.encodeIfPresent(latestChapterAt, forKey: .latestChapterAt)
     }
 }
+
+public extension ShelfBook {
+    /// The shelf entry for a book being read but not shelved yet -- 退出阅读时「放入书架」. Keeps
+    /// where the reader is (chapter + character offset) so the progress isn't lost; cover/intro
+    /// are whatever the reader already knows (they fill in on the next detail-page visit).
+    static func fromReader(
+        bookSourceUrl: String, bookUrl: String, tocUrl: String, name: String, author: String?,
+        coverUrl: String?, intro: String?, chapterTitles: [String],
+        currentChapterIndex: Int, characterOffset: Int, now: Date = Date()
+    ) -> ShelfBook {
+        let index = chapterTitles.isEmpty ? 0 : min(max(currentChapterIndex, 0), chapterTitles.count - 1)
+        return ShelfBook(
+            bookSourceUrl: bookSourceUrl, bookUrl: bookUrl, name: name, author: author,
+            coverUrl: coverUrl, intro: intro, tocUrl: tocUrl, lastChapterTitle: chapterTitles.last,
+            addedAt: now, lastReadChapterIndex: chapterTitles.isEmpty ? nil : index,
+            lastReadChapterTitle: chapterTitles.indices.contains(index) ? chapterTitles[index] : nil,
+            lastReadCharacterOffset: max(characterOffset, 0), lastReadAt: now,
+            totalChapterCount: chapterTitles.isEmpty ? nil : chapterTitles.count
+        )
+    }
+}

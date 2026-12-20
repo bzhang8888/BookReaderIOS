@@ -66,6 +66,11 @@ struct ReaderView: View {
     /// has loaded, from the saved position.
     @State private var pendingAutoReadAloud = false
     @State private var isShowingPagedBookInfo = false
+    @AppStorage(ReaderSettingsKey.promptAddToShelfOnExit) private var promptAddToShelfOnExit = true
+    /// Whether this book is on the shelf -- reading progress is only saved for shelved books, so
+    /// leaving an unshelved one asks first (`requestExit`).
+    @State private var isBookInShelf = true
+    @State private var isShowingAddToShelfPrompt = false
     @State private var pagedFirstParagraphIndex = 0
     @State private var isShowingChapterWebPage = false
     /// 选择文字: the chapter shown in a selectable text view, and what was picked there -- run once
@@ -748,7 +753,7 @@ struct ReaderView: View {
                     // 44).contentShape(Rectangle())` on every icon here (and the bottom bar's) makes
                     // the whole 44x44 square tappable, not just the visible glyph inside it.
                     Button {
-                        dismiss()
+                        requestExit()
                     } label: {
                         Image(systemName: "chevron.left")
                             .frame(width: 44, height: 44)
@@ -900,6 +905,23 @@ struct ReaderView: View {
         // on the rare occasion the new chapter index happens to numerically match the old one --
         // `.task(id:)` only refires when its id value actually changes.
         .task(id: "\(source.bookSourceUrl)#\(currentIndex)") { await load() }
+        .task(id: bookUrl) {
+            isBookInShelf = (try? await env.shelfStore.book(bookUrl: bookUrl)) != nil
+        }
+        .confirmationDialog(
+            "把《\(bookTitle)》放入书架？", isPresented: $isShowingAddToShelfPrompt, titleVisibility: .visible
+        ) {
+            Button("放入书架") {
+                Task {
+                    await addCurrentBookToShelf()
+                    dismiss()
+                }
+            }
+            Button("不放入，直接退出", role: .destructive) { dismiss() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("不放入书架的话，这次读到哪里不会被记住。")
+        }
         .task(id: "\(bookUrl)#\(currentIndex == 0)") {
             if currentIndex == 0 { await loadBookInfoForCover() }
         }
@@ -1685,7 +1707,7 @@ struct ReaderView: View {
         case .previousPage:
             animatedPageStep(direction: -1)
         case .exitReader:
-            dismiss()
+            requestExit()
         case .readAloudPreviousParagraph:
             readAloudPreviousParagraph()
         case .readAloudNextParagraph:
@@ -1867,6 +1889,33 @@ struct ReaderView: View {
 
     private func hidePagedBookInfo() {
         withAnimation(.easeInOut(duration: 0.25)) { isShowingPagedBookInfo = false }
+    }
+
+    /// Back button / 退出阅读 tap zone: a book that isn't on the shelf asks whether to shelve it
+    /// first (Legado's 放入书架 prompt) -- otherwise the reading position would just be lost.
+    private func requestExit() {
+        if promptAddToShelfOnExit && !isBookInShelf {
+            isShowingAddToShelfPrompt = true
+        } else {
+            dismiss()
+        }
+    }
+
+    /// Shelves the book at the current reading position.
+    private func addCurrentBookToShelf() async {
+        let offset: Int = {
+            guard !pageTurnStyle.isPaginated, let pageLayout,
+                  pageLayout.pages.indices.contains(currentPageIndexInChapter) else { return 0 }
+            return pageLayout.pages[currentPageIndexInChapter].location
+        }()
+        let book = ShelfBook.fromReader(
+            bookSourceUrl: source.bookSourceUrl, bookUrl: bookUrl, tocUrl: tocUrl, name: bookTitle,
+            author: bookAuthor ?? bookInfoForCover?.author, coverUrl: bookInfoForCover?.coverUrl,
+            intro: bookInfoForCover?.intro, chapterTitles: chapters.map(\.title),
+            currentChapterIndex: currentIndex, characterOffset: offset
+        )
+        try? await env.shelfStore.addOrUpdate(book)
+        isBookInShelf = true
     }
 
     /// Which paragraph of the current chapter contains this character offset.
