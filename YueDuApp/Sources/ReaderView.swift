@@ -65,6 +65,10 @@ struct ReaderView: View {
     /// has loaded, from the saved position.
     @State private var pendingAutoReadAloud = false
     @State private var isShowingChapterWebPage = false
+    /// 选择文字: the chapter shown in a selectable text view, and what was picked there -- run once
+    /// that sheet has closed.
+    @State private var textSelection: TextSelectionContext?
+    @State private var pendingSelectionAction: (SelectableTextSheet.Action, String, Int?)?
     @State private var isShowingBookDetail = false
     @State private var cacheProgressText: String?
     @State private var cacheTask: Task<Void, Never>?
@@ -1000,6 +1004,13 @@ struct ReaderView: View {
                     }
             }
         }
+        .sheet(item: $textSelection, onDismiss: runPendingSelectionAction) { context in
+            SelectableTextSheet(
+                title: context.title, text: context.text, initialSelection: context.selection, fontSize: CGFloat(fontSize)
+            ) { action, selected in
+                pendingSelectionAction = (action, selected, context.paragraphIndex)
+            }
+        }
         .sheet(isPresented: $isShowingBookDetail) {
             NavigationStack {
                 BookDetailView(source: source, bookUrl: bookUrl, fallbackName: bookTitle, fallbackAuthor: bookAuthor)
@@ -1697,6 +1708,42 @@ struct ReaderView: View {
         Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             withAnimation { if readerToast == message { readerToast = nil } }
+        }
+    }
+
+    private func openTextSelection(for chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool) {
+        guard isCurrentChapter, paragraphs.indices.contains(chunk.paragraphIndex) else {
+            // A neighbouring chapter's preview: just that paragraph.
+            textSelection = TextSelectionContext(
+                title: "选择文字", text: chunk.text,
+                selection: NSRange(location: 0, length: (chunk.text as NSString).length), paragraphIndex: nil
+            )
+            return
+        }
+        var start = 0
+        for paragraph in paragraphs.prefix(chunk.paragraphIndex) {
+            start += (paragraph as NSString).length + 1
+        }
+        let length = (paragraphs[chunk.paragraphIndex] as NSString).length
+        textSelection = TextSelectionContext(
+            title: chapter.title, text: text, selection: NSRange(location: start, length: length),
+            paragraphIndex: chunk.paragraphIndex
+        )
+    }
+
+    private func runPendingSelectionAction() {
+        guard let pending = pendingSelectionAction else { return }
+        pendingSelectionAction = nil
+        let (action, selected, paragraphIndex) = pending
+        paragraphMenuText = selected
+        switch action {
+        case .purify: isShowingReplaceRuleSeed = true
+        case .search: isShowingContentSearch = true
+        case .dictionary: isShowingDictLookup = true
+        case .webSearch: isShowingWebSearch = true
+        case .readAloud:
+            let start = paragraphs.firstIndex { $0.contains(selected) } ?? paragraphIndex ?? 0
+            beginReadAloud(startIndex: start)
         }
     }
 
@@ -2567,6 +2614,11 @@ struct ReaderView: View {
     @ViewBuilder
     private func paragraphContextMenuItems(_ chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool) -> some View {
         Button {
+            openTextSelection(for: chunk, isCurrentChapter: isCurrentChapter)
+        } label: {
+            Label("选择文字", systemImage: "selection.pin.in.out")
+        }
+        Button {
             UIPasteboard.general.string = chunk.text
         } label: {
             Label("复制", systemImage: "doc.on.doc")
@@ -3078,4 +3130,14 @@ private actor PrefetchLimiter {
             waiters.removeFirst().resume()
         }
     }
+}
+
+/// What the 选择文字 sheet shows.
+private struct TextSelectionContext: Identifiable {
+    let id = UUID()
+    let title: String
+    let text: String
+    let selection: NSRange
+    /// The pressed paragraph when it belongs to the current chapter (朗读 starts there).
+    let paragraphIndex: Int?
 }
