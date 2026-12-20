@@ -235,26 +235,43 @@ final class WebPageLoader {
         "user-agent", "cookie", "host", "connection", "content-length", "accept-encoding", "origin", "referer",
     ]
 
-    private static let fetchScript = """
-    const init = { method: method, headers: headers, credentials: 'include', redirect: 'follow' };
-    if (referrer) { init.referrer = referrer; }
-    if (body) {
-      const bin = atob(body); const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
-      init.body = bytes;
+    /// Starts the fetch in the page and parks its result on `window.__yueduFetch[id]`; Swift
+    /// polls for it with plain `evaluateJavaScript`. (`callAsyncJavaScript`'s Swift form lives in
+    /// the libswiftWebKit overlay, which isn't on every iOS -- the app died at launch where it was
+    /// missing.)
+    private static func fetchScript(id: String, argumentsJSON: String) -> String {
+        """
+        (function () {
+          var a = \(argumentsJSON);
+          window.__yueduFetch = window.__yueduFetch || {};
+          var slot = window.__yueduFetch;
+          slot['\(id)'] = null;
+          var init = { method: a.method, headers: a.headers, credentials: 'include', redirect: 'follow' };
+          if (a.referrer) { init.referrer = a.referrer; }
+          if (a.body) {
+            var bin = atob(a.body); var bytes = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) { bytes[i] = bin.charCodeAt(i); }
+            init.body = bytes;
+          }
+          var controller = new AbortController();
+          setTimeout(function () { controller.abort(); }, a.timeout * 1000);
+          init.signal = controller.signal;
+          var status = 0, finalURL = '', headers = {};
+          fetch(a.url, init).then(function (response) {
+            status = response.status; finalURL = response.url;
+            response.headers.forEach(function (value, key) { headers[key] = value; });
+            return response.arrayBuffer();
+          }).then(function (buffer) {
+            var data = new Uint8Array(buffer), text = '';
+            for (var i = 0; i < data.length; i += 0x8000) { text += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000)); }
+            slot['\(id)'] = JSON.stringify({ ok: true, status: status, url: finalURL, headers: headers, body: btoa(text) });
+          }).catch(function (error) {
+            slot['\(id)'] = JSON.stringify({ ok: false, error: String(error) });
+          });
+          return true;
+        })()
+        """
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout * 1000);
-    init.signal = controller.signal;
-    const response = await fetch(url, init);
-    const data = new Uint8Array(await response.arrayBuffer());
-    clearTimeout(timer);
-    let text = '';
-    for (let i = 0; i < data.length; i += 0x8000) { text += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000)); }
-    const out = {};
-    response.headers.forEach((value, key) => { out[key] = value; });
-    return { status: response.status, url: response.url, headers: out, body: btoa(text) };
-    """
 
     private func inPageFetch(_ request: HTTPRequest) async throws -> HTTPResponse {
         guard URL(string: request.url) != nil else { throw HTTPClientError.invalidURL(request.url) }
@@ -271,13 +288,26 @@ final class WebPageLoader {
             "url": request.url, "method": request.method, "headers": headers, "referrer": referrer,
             "body": request.body?.base64EncodedString() ?? "", "timeout": request.timeout,
         ]
-        let value: Any? = try await withCheckedThrowingContinuation { continuation in
-            webView.callAsyncJavaScript(Self.fetchScript, arguments: arguments, in: nil, in: .page) { result in
-                switch result {
-                case .success(let value): continuation.resume(returning: value)
-                case .failure(let error): continuation.resume(throwing: error)
-                }
+        let argumentsJSON = String(data: try JSONSerialization.data(withJSONObject: arguments), encoding: .utf8) ?? "{}"
+        let id = UUID().uuidString
+        _ = await webView.evaluate(Self.fetchScript(id: id, argumentsJSON: argumentsJSON))
+
+        let deadline = Date().addingTimeInterval(request.timeout + 5)
+        var resultText: String?
+        while Date() < deadline {
+            if let text = await webView.evaluate("(window.__yueduFetch || {})['\(id)'] || ''") as? String, !text.isEmpty {
+                resultText = text
+                break
             }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        _ = await webView.evaluate("if (window.__yueduFetch) { delete window.__yueduFetch['\(id)']; } true")
+        guard let resultText, let resultData = resultText.data(using: .utf8),
+              let value = try? JSONSerialization.jsonObject(with: resultData) else {
+            throw URLError(.timedOut)
+        }
+        if let object = value as? [String: Any], (object["ok"] as? Bool) == false {
+            throw URLError(.cannotLoadFromNetwork, userInfo: [NSLocalizedDescriptionKey: object["error"] as? String ?? "fetch failed"])
         }
         guard let object = value as? [String: Any],
               let encoded = object["body"] as? String, let data = Data(base64Encoded: encoded) else {
