@@ -45,6 +45,7 @@ struct LocalReaderView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage(ReaderSettingsKey.fontSize) private var fontSize: Double = 18
+    @AppStorage(ReaderSettingsKey.fontName) private var fontName: String = ""
     @AppStorage(ReaderSettingsKey.lineSpacing) private var lineSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.paragraphSpacing) private var paragraphSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.theme) private var theme: ReaderTheme = .day
@@ -289,6 +290,7 @@ struct LocalReaderView: View {
                     text: purifiedText,
                     style: pageTurnStyle,
                     fontSize: fontSize,
+                    fontName: fontName,
                     lineSpacing: lineSpacing,
                     paragraphSpacing: paragraphSpacing,
                     textColor: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
@@ -319,7 +321,7 @@ struct LocalReaderView: View {
 
                 ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, paragraph in
                     indentedText(paragraph)
-                        .font(.system(size: fontSize))
+                        .font(ReaderFontOption.font(fontName, size: fontSize))
                         .lineSpacing(lineSpacing)
                         .padding(.horizontal, 4)
                         // See `ReaderView.pageBlock`'s matching `.contextMenu` doc comment -- same
@@ -342,7 +344,13 @@ struct LocalReaderView: View {
         }
             }
         }
-        .background(theme.backgroundColor(for: colorScheme, customBackground: Color(hex: customThemeBackgroundHex)))
+        .background {
+            ReaderBackgroundView(color: theme.backgroundColor(for: colorScheme, customBackground: Color(hex: customThemeBackgroundHex)))
+                .ignoresSafeArea()
+        }
+        .task(id: fontName) {
+            _ = await ReaderFontOption.ensureAvailable(fontName)
+        }
         .overlay {
             if isEyeCareActive {
                 Color(red: 1, green: 0.65, blue: 0.2)

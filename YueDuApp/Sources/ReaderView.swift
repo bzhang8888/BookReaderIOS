@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 import BookSourceModel
 import WebBookOrchestrator
 import Persistence
@@ -60,6 +61,9 @@ struct ReaderView: View {
     @State private var isShowingToc = false
     /// Cover/intro for the book-info page shown above chapter 1 in scroll mode.
     @State private var bookInfoForCover: BookInfo?
+    /// Set when opened through the shelf's 听书: read-aloud starts as soon as the first chapter
+    /// has loaded, from the saved position.
+    @State private var pendingAutoReadAloud = false
     @State private var isShowingContentSearch = false
     @State private var isShowingAISummary = false
     @State private var isShowingDictLookup = false
@@ -92,6 +96,12 @@ struct ReaderView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @AppStorage(ReaderSettingsKey.fontSize) private var fontSize: Double = 18
+    @AppStorage(ReaderSettingsKey.fontName) private var fontName: String = ""
+    @AppStorage(ReaderSettingsKey.backgroundImageStamp) private var backgroundImageStamp: Double = 0
+    /// Bumped once a downloadable font has been activated, so pagination re-measures with it.
+    @State private var fontActivation = 0
+    @State private var fontDownloadProgress: Double?
+    @State private var backgroundPickerItem: PhotosPickerItem?
     @AppStorage(ReaderSettingsKey.lineSpacing) private var lineSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.paragraphSpacing) private var paragraphSpacing: Double = 8
     @AppStorage(ReaderSettingsKey.theme) private var theme: ReaderTheme = .day
@@ -279,8 +289,9 @@ struct ReaderView: View {
     /// site knows the book's saved position (see `BookOpenerView`).
     init(
         source: BookSource, bookUrl: String, tocUrl: String, chapters: [BookChapter], currentIndex: Int,
-        bookTitle: String, bookAuthor: String? = nil, resumeCharacterOffset: Int = 0
+        bookTitle: String, bookAuthor: String? = nil, resumeCharacterOffset: Int = 0, startsReadAloud: Bool = false
     ) {
+        self._pendingAutoReadAloud = State(initialValue: startsReadAloud)
         self._source = State(initialValue: source)
         self._bookUrl = State(initialValue: bookUrl)
         self._tocUrl = State(initialValue: tocUrl)
@@ -436,6 +447,7 @@ struct ReaderView: View {
                     text: text,
                     style: pageTurnStyle,
                     fontSize: fontSize,
+                    fontName: fontName,
                     lineSpacing: lineSpacing,
                     paragraphSpacing: paragraphSpacing,
                     textColor: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
@@ -455,7 +467,31 @@ struct ReaderView: View {
                 scrollModeBody()
             }
         }
-        .background(theme.backgroundColor(for: colorScheme, customBackground: Color(hex: customThemeBackgroundHex)))
+        .background {
+            ReaderBackgroundView(color: theme.backgroundColor(for: colorScheme, customBackground: Color(hex: customThemeBackgroundHex)))
+                .ignoresSafeArea()
+        }
+        // A downloadable font (宋体/楷体/...) has to be fetched once and re-activated every launch
+        // before it can be measured or drawn; until then the system font is used.
+        .task(id: fontName) {
+            guard !ReaderFontOption.isInstalled(fontName) else { return }
+            fontDownloadProgress = 0
+            let ok = await ReaderFontOption.ensureAvailable(fontName) { value in
+                Task { @MainActor in fontDownloadProgress = value }
+            }
+            fontDownloadProgress = nil
+            if ok { fontActivation += 1 }
+        }
+        .overlay(alignment: .top) {
+            if let fontDownloadProgress {
+                Label("正在下载字体 \(ReaderFontOption.displayName(for: fontName)) \(Int(fontDownloadProgress * 100))%", systemImage: "arrow.down.circle")
+                    .font(.caption)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.top, 60)
+            }
+        }
         .overlay {
             if isLoading {
                 ProgressView()
@@ -1270,35 +1306,51 @@ struct ReaderView: View {
     /// auto-page state the old overflow menu item did; 翻页动画 and 更多 just open `ReaderStyleSheet`
     /// /`ReaderMoreSettingsSheet` a click sooner than before).
     private func inlineSettingsPanel() -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ThemeSwatchPicker(theme: $theme)
+        // Laid out like the reference app's 设置 panel: font size + 背景图片 + 字体 / theme
+        // swatches + 更多主题 / spacing presets + 编辑主题 / 自动阅读 · 点击区域 · 翻页方式 · 更多.
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                panelPill("A-") { fontSize = max(12, fontSize - 1) }
+                Text("\(Int(fontSize))")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .frame(minWidth: 28)
+                panelPill("A+") { fontSize = min(36, fontSize + 1) }
+                Spacer(minLength: 4)
+                PhotosPicker(selection: $backgroundPickerItem, matching: .images) {
+                    panelPillLabel("背景图片", highlighted: backgroundImageStamp > 0)
+                }
+                if backgroundImageStamp > 0 {
+                    Button {
+                        ReaderBackgroundImage.clear()
+                        backgroundImageStamp = 0
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("移除背景图片")
+                }
+                Menu {
+                    Picker("字体", selection: $fontName) {
+                        ForEach(ReaderFontOption.allCases) { option in
+                            Text(option.displayName).tag(option.rawValue)
+                        }
+                    }
+                } label: {
+                    panelPillLabel(ReaderFontOption.displayName(for: fontName), highlighted: !fontName.isEmpty)
+                }
+            }
 
-            HStack {
-                Text("字号").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Stepper(value: $fontSize, in: 12...32, step: 1) {
-                    Text("\(Int(fontSize))").font(.caption).monospacedDigit().frame(minWidth: 20)
-                }
-                .fixedSize()
+            HStack(spacing: 10) {
+                ThemeSwatchPicker(theme: $theme)
+                panelPill("更多主题") { isShowingStyleSheet = true }
             }
-            HStack {
-                Text("行距").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Stepper(value: $lineSpacing, in: 0...24, step: 1) {
-                    Text("\(Int(lineSpacing))").font(.caption).monospacedDigit().frame(minWidth: 20)
+
+            HStack(spacing: 10) {
+                ForEach(ReaderSpacingPreset.allCases) { preset in
+                    spacingPresetButton(preset)
                 }
-                .fixedSize()
-            }
-            // Real usage feedback: the inline panel had 字号/行距 quick steppers but not 段距,
-            // even though the full "界面" sheet always had all three -- an easy thing to miss if
-            // you never happened to open "更多"/"翻页动画" to find the full sheet underneath.
-            HStack {
-                Text("段距").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Stepper(value: $paragraphSpacing, in: 0...32, step: 1) {
-                    Text("\(Int(paragraphSpacing))").font(.caption).monospacedDigit().frame(minWidth: 20)
-                }
-                .fixedSize()
+                Spacer(minLength: 4)
+                panelPill("编辑主题") { isShowingStyleSheet = true }
             }
 
             Divider()
@@ -1316,8 +1368,21 @@ struct ReaderView: View {
                     isShowingTapZoneConfig = true
                 }
                 Spacer()
-                settingsQuickLink(icon: "rectangle.on.rectangle", label: "翻页动画") {
-                    isShowingStyleSheet = true
+                // The reference's third shortcut shows (and switches) the current page-turn mode
+                // directly -- 「滚动翻页 ▸」 -- instead of opening a whole sheet for it.
+                Menu {
+                    Picker("翻页方式", selection: $pageTurnStyle) {
+                        ForEach(PageTurnStyle.allCases) { style in
+                            Text(style.displayName + "翻页").tag(style)
+                        }
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "rectangle.on.rectangle").font(.body)
+                        Text(pageTurnStyle.displayName + "翻页").font(.caption2)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 Spacer()
                 settingsQuickLink(icon: "ellipsis", label: "更多") {
@@ -1328,6 +1393,57 @@ struct ReaderView: View {
         .padding()
         .frame(maxWidth: .infinity)
         .background(.bar)
+        .onChange(of: backgroundPickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let stamp = ReaderBackgroundImage.save(data) {
+                    backgroundImageStamp = stamp
+                }
+                backgroundPickerItem = nil
+            }
+        }
+    }
+
+    private func panelPill(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            panelPillLabel(title, highlighted: false)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func panelPillLabel(_ title: String, highlighted: Bool) -> some View {
+        Text(title)
+            .font(.subheadline)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                highlighted ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12),
+                in: Capsule()
+            )
+            .foregroundStyle(highlighted ? Color.accentColor : Color.primary)
+    }
+
+    /// One of the four spacing presets, drawn as a little stack of lines like the reference.
+    private func spacingPresetButton(_ preset: ReaderSpacingPreset) -> some View {
+        let isSelected = lineSpacing == preset.lineSpacing && paragraphSpacing == preset.paragraphSpacing
+        return Button {
+            lineSpacing = preset.lineSpacing
+            paragraphSpacing = preset.paragraphSpacing
+        } label: {
+            VStack(spacing: preset.gap) {
+                ForEach(0..<preset.lineCount, id: \.self) { _ in
+                    Capsule().frame(width: 18, height: 1.5)
+                }
+            }
+            .frame(width: 52, height: 34)
+            .background(Color.secondary.opacity(0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2))
+            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(["紧凑", "标准", "宽松", "很宽松"][ReaderSpacingPreset.allCases.firstIndex(of: preset) ?? 0])
     }
 
     @ViewBuilder
@@ -1392,6 +1508,16 @@ struct ReaderView: View {
 
     /// Real usage feedback: tapping 目录 while the 设置 panel was open slid the table of contents
     /// in on top of the still-open settings. Close the menu (and its panels) first, then show it.
+    /// Which paragraph of the current chapter contains this character offset.
+    private func paragraphIndex(atCharacterOffset offset: Int) -> Int {
+        var running = 0
+        for (index, paragraph) in paragraphs.enumerated() {
+            running += (paragraph as NSString).length + 1
+            if running > offset { return index }
+        }
+        return 0
+    }
+
     private func openTocClosingMenus() {
         isSettingsPanelVisible = false
         isBrightnessVisible = false
@@ -2191,7 +2317,7 @@ struct ReaderView: View {
                         indentedText(chunk.text)
                     }
                 }
-                .font(.system(size: fontSize))
+                .font(ReaderFontOption.font(fontName, size: fontSize))
                 .lineSpacing(lineSpacing)
                 .padding(.horizontal, 4)
                 .background(
@@ -2364,6 +2490,10 @@ struct ReaderView: View {
             }
         }
         isLoading = false
+        if pendingAutoReadAloud, !text.isEmpty {
+            pendingAutoReadAloud = false
+            beginReadAloud(startIndex: paragraphIndex(atCharacterOffset: pendingResumeCharacterOffset ?? 0))
+        }
         prefetchUpcomingChapters()
         prefetchPreviousChapters()
         await loadPrevChapterPreview()
@@ -2404,7 +2534,7 @@ struct ReaderView: View {
             index: prevIndex, title: prevChapter.title, text: previewText, matchedRules: purified.matchedRules
         )
         if !pageTurnStyle.isPaginated, scrollPageSize.width > 0, scrollPageSize.height > 0 {
-            let font = UIFont.systemFont(ofSize: fontSize)
+            let font = ReaderFontOption.uiFont(fontName, size: fontSize)
             let pages = ChapterPaginator.paginate(
                 text: previewText, font: font, lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing,
                 pageSize: scrollPageSize
@@ -2452,7 +2582,7 @@ struct ReaderView: View {
             index: nextIndex, title: nextChapter.title, text: previewText, matchedRules: purified.matchedRules
         )
         if !pageTurnStyle.isPaginated, scrollPageSize.width > 0, scrollPageSize.height > 0 {
-            let font = UIFont.systemFont(ofSize: fontSize)
+            let font = ReaderFontOption.uiFont(fontName, size: fontSize)
             let pages = ChapterPaginator.paginate(
                 text: previewText, font: font, lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing,
                 pageSize: scrollPageSize
@@ -2540,7 +2670,7 @@ struct ReaderView: View {
     /// measured screen area) is part of the key, so `.task(id:)` only re-paginates when something
     /// that actually affects page breaks changes, not on every unrelated body re-evaluation.
     private func scrollPaginationKey(size: CGSize) -> String {
-        "\(text.count)-\(text.hashValue)-\(fontSize)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
+        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(fontActivation)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
     }
 
     /// Real, TextKit-measured pagination for `.scroll` mode -- see `pageLayout`'s doc comment for
@@ -2559,7 +2689,7 @@ struct ReaderView: View {
     private func repaginateForScroll(size: CGSize) async {
         guard size.width > 0, size.height > 0, !text.isEmpty else { return }
         scrollPageSize = size
-        let font = UIFont.systemFont(ofSize: fontSize)
+        let font = ReaderFontOption.uiFont(fontName, size: fontSize)
         let pages = ChapterPaginator.paginate(
             text: text, font: font, lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing, pageSize: size
         )

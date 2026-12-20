@@ -39,6 +39,18 @@ struct ShelfView: View {
     @State private var changeSourceTarget: ShelfBook?
     @State private var detailTarget: ShelfBook?
     @State private var groupPickerTarget: ShelfBook?
+    /// The book whose "…" action sheet is open, and the action picked in it -- run once the sheet
+    /// has finished closing, so an action that opens another sheet doesn't collide with it.
+    @State private var actionTarget: ShelfBook?
+    @State private var pendingAction: (ShelfBookAction, ShelfBook)?
+    @State private var listenTarget: ShelfBook?
+    @State private var coverTarget: ShelfBook?
+    @State private var cacheTarget: ShelfBook?
+    @State private var renameTarget: ShelfBook?
+    @State private var renameName = ""
+    @State private var renameAuthor = ""
+    @State private var deleteTarget: ShelfBook?
+    @State private var actionMessage: String?
     @State private var isAutoGrouping = false
     @State private var isSelecting = false
     @State private var selectedBookUrls: Set<String> = []
@@ -188,6 +200,71 @@ struct ShelfView: View {
             }
             .sheet(isPresented: $isShowingAddByUrl) {
                 AddBookByUrlView { await reload() }
+            }
+            .sheet(item: $actionTarget, onDismiss: runPendingAction) { book in
+                ShelfBookActionSheet(book: book) { action in
+                    pendingAction = (action, book)
+                }
+            }
+            .sheet(item: $coverTarget) { book in
+                CoverPickerView(bookName: book.name) { url in
+                    try? await env.shelfStore.setCoverUrl(bookUrl: book.bookUrl, coverUrl: url)
+                    await reload()
+                }
+            }
+            .sheet(item: $cacheTarget, onDismiss: { Task { await reload() } }) { book in
+                ShelfBookCacheSheet(book: book)
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { listenTarget != nil },
+                set: { if !$0 { listenTarget = nil } }
+            )) {
+                if let listenTarget {
+                    ShelfBookResumeView(book: listenTarget, startsReadAloud: true)
+                }
+            }
+            .alert("重命名", isPresented: Binding(
+                get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
+            )) {
+                TextField("书名", text: $renameName)
+                TextField("作者", text: $renameAuthor)
+                Button("保存") {
+                    if let book = renameTarget {
+                        Task {
+                            try? await env.shelfStore.setCustomInfo(
+                                bookUrl: book.bookUrl,
+                                name: renameName == book.name ? nil : renameName,
+                                author: renameAuthor == (book.author ?? "") ? nil : renameAuthor,
+                                intro: book.customIntro
+                            )
+                            await reload()
+                        }
+                    }
+                    renameTarget = nil
+                }
+                Button("取消", role: .cancel) { renameTarget = nil }
+            } message: {
+                Text("只改书架上显示的名字，不影响书源")
+            }
+            .confirmationDialog(
+                "删除《\(deleteTarget?.name ?? "")》？", isPresented: Binding(
+                    get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }
+                ), titleVisibility: .visible
+            ) {
+                Button("删除", role: .destructive) {
+                    if let book = deleteTarget { delete([book]) }
+                    deleteTarget = nil
+                }
+                Button("取消", role: .cancel) { deleteTarget = nil }
+            } message: {
+                Text("删除后无法恢复，阅读进度和分组也会一起丢失。")
+            }
+            .alert("提示", isPresented: Binding(
+                get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } }
+            )) {
+                Button("好") { actionMessage = nil }
+            } message: {
+                Text(actionMessage ?? "")
             }
             .sheet(isPresented: $isShowingDisplaySettings) {
                 ShelfDisplaySettingsView()
@@ -470,34 +547,8 @@ struct ShelfView: View {
                 } label: {
                     bookRowContent(book)
                 }
-                Menu {
-                    Button {
-                        detailTarget = book
-                    } label: {
-                        Label("详情", systemImage: "info.circle")
-                    }
-                    Button {
-                        changeSourceTarget = book
-                    } label: {
-                        Label("换源", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    Button {
-                        groupPickerTarget = book
-                    } label: {
-                        Label("设置分组", systemImage: "folder")
-                    }
-                    Button {
-                        Task { await togglePinned(book) }
-                    } label: {
-                        pinLabel(for: book)
-                    }
-                    Button {
-                        Task { await toggleCanUpdate(book) }
-                    } label: {
-                        (book.canUpdate ?? true)
-                            ? Label("停止自动更新", systemImage: "pause.circle")
-                            : Label("恢复自动更新", systemImage: "play.circle")
-                    }
+                Button {
+                    actionTarget = book
                 } label: {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(.secondary)
@@ -697,6 +748,101 @@ struct ShelfView: View {
             ordered = list.sorted { $0.addedAt > $1.addedAt }
         }
         return ordered.pinnedFirst()
+    }
+
+    private func runPendingAction() {
+        guard let pending = pendingAction else { return }
+        let (action, book) = pending
+        pendingAction = nil
+        switch action {
+        case .detail: detailTarget = book
+        case .pin: Task { await togglePinned(book) }
+        case .listen: listenTarget = book
+        case .update: Task { await updateOne(book) }
+        case .markRead: Task { await markRead(book) }
+        case .rename:
+            renameName = book.customName ?? book.name
+            renameAuthor = book.customAuthor ?? book.author ?? ""
+            renameTarget = book
+        case .cover: coverTarget = book
+        case .group: groupPickerTarget = book
+        case .cache: cacheTarget = book
+        case .export: exportOne(book)
+        case .shareList: shareList(book)
+        case .delete: deleteTarget = book
+        case .changeSource: changeSourceTarget = book
+        case .autoUpdate: Task { await toggleCanUpdate(book) }
+        }
+    }
+
+    /// 更新: re-fetch just this book's table of contents.
+    private func updateOne(_ book: ShelfBook) async {
+        let sources = (try? await env.bookSourceStore.all()) ?? []
+        guard let source = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else {
+            actionMessage = "找不到这本书对应的书源，可能已被删除"
+            return
+        }
+        updatingBookUrls.insert(book.bookUrl)
+        defer { updatingBookUrls.remove(book.bookUrl) }
+        guard let chapters = try? await TocService.fetchChapterList(source: source, tocURL: book.tocUrl, httpClient: env.httpClient),
+              !chapters.isEmpty else {
+            actionMessage = "《\(book.name)》更新失败，书源可能暂时打不开"
+            return
+        }
+        let added = chapters.count - (book.totalChapterCount ?? chapters.count)
+        try? await env.shelfStore.updateTotalChapterCount(bookUrl: book.bookUrl, count: chapters.count, lastChapterTitle: chapters.last?.title)
+        await reload()
+        actionMessage = added > 0 ? "《\(book.name)》更新了 \(added) 章" : "《\(book.name)》没有新章节"
+    }
+
+    /// 标记已读: moves the reading position to the last chapter, clearing the unread count.
+    private func markRead(_ book: ShelfBook) async {
+        var total = book.totalChapterCount
+        var lastTitle = book.lastChapterTitle
+        if total == nil {
+            let sources = (try? await env.bookSourceStore.all()) ?? []
+            if let source = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }),
+               let chapters = try? await TocService.fetchChapterList(source: source, tocURL: book.tocUrl, httpClient: env.httpClient),
+               !chapters.isEmpty {
+                total = chapters.count
+                lastTitle = chapters.last?.title
+                try? await env.shelfStore.updateTotalChapterCount(bookUrl: book.bookUrl, count: chapters.count, lastChapterTitle: lastTitle)
+            }
+        }
+        guard let total, total > 0 else {
+            actionMessage = "还不知道这本书有多少章，打开读一次或先更新一下"
+            return
+        }
+        try? await env.shelfStore.updateProgress(bookUrl: book.bookUrl, chapterIndex: total - 1, chapterTitle: lastTitle, characterOffset: 0)
+        await reload()
+    }
+
+    /// 导出: the cached chapters as one TXT file, through the share sheet.
+    private func exportOne(_ book: ShelfBook) {
+        isBatchExporting = true
+        Task {
+            defer { isBatchExporting = false }
+            guard let url = await exportedFileURL(for: book) else {
+                actionMessage = "这本书还没有缓存的章节，先「缓存」再导出"
+                return
+            }
+            batchExportItems = [url]
+            isShowingBatchExportSheet = true
+        }
+    }
+
+    /// 分享书单: this book as a one-entry book list (the same JSON 书单导入 reads), plus a line of
+    /// text for apps that only take text.
+    private func shareList(_ book: ShelfBook) {
+        let entry = ShelfListEntry(name: book.name, author: book.author, intro: book.intro)
+        let json = ShelfListFormat.encode([entry])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("书单-\(TxtExporter.sanitizedFileName(book.name)).json")
+        var items: [Any] = ["《\(book.name)》" + (book.author.map { " \($0)" } ?? "")]
+        if (try? json.write(to: url, atomically: true, encoding: .utf8)) != nil {
+            items.append(url)
+        }
+        batchExportItems = items
+        isShowingBatchExportSheet = true
     }
 
     private func togglePinned(_ book: ShelfBook) async {
@@ -978,6 +1124,8 @@ struct ShelfView: View {
 /// not just hidden behind a loading overlay.
 struct ShelfBookResumeView: View {
     let book: ShelfBook
+    /// 听书 from the shelf: open the reader and start reading aloud right away.
+    var startsReadAloud: Bool = false
 
     @EnvironmentObject private var env: AppEnvironment
     @State private var source: BookSource?
@@ -990,7 +1138,8 @@ struct ShelfBookResumeView: View {
                 BookOpenerView(
                     source: source, bookUrl: book.bookUrl, tocUrl: book.tocUrl, chapters: chapters,
                     currentIndex: resumeIndex, bookTitle: book.name, bookAuthor: book.author,
-                    resumeCharacterOffset: book.lastReadChapterIndex == resumeIndex ? book.lastReadCharacterOffset : 0
+                    resumeCharacterOffset: book.lastReadChapterIndex == resumeIndex ? book.lastReadCharacterOffset : 0,
+                    startsReadAloud: startsReadAloud
                 )
             } else if let errorMessage {
                 ContentUnavailableView("无法打开", systemImage: "exclamationmark.triangle", description: Text(errorMessage))

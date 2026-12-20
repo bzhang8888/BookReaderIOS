@@ -1,0 +1,196 @@
+import SwiftUI
+import UIKit
+import CoreText
+
+/// Reading font -- the reference app's 「系统」 button in its settings panel. iOS ships a set of
+/// Chinese fonts as free on-demand system downloads (宋体/楷体/圆体/隶书/行楷/魏碑/...); picking one
+/// downloads it once through CoreText, after which it's available like any built-in font. Stored
+/// by family name; "" is the system font.
+enum ReaderFontOption: String, CaseIterable, Identifiable {
+    case system = ""
+    case songti = "Songti SC"
+    case kaiti = "Kaiti SC"
+    case yuanti = "Yuanti SC"
+    case libian = "Libian SC"
+    case xingkai = "Xingkai SC"
+    case weibei = "Weibei SC"
+    case wawati = "Wawati SC"
+    case hannotate = "Hannotate SC"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .system: return "系统"
+        case .songti: return "宋体"
+        case .kaiti: return "楷体"
+        case .yuanti: return "圆体"
+        case .libian: return "隶书"
+        case .xingkai: return "行楷"
+        case .weibei: return "魏碑"
+        case .wawati: return "娃娃体"
+        case .hannotate: return "手札体"
+        }
+    }
+
+    static func displayName(for family: String) -> String {
+        ReaderFontOption(rawValue: family)?.displayName ?? family
+    }
+
+    static func isInstalled(_ family: String) -> Bool {
+        family.isEmpty || UIFont.familyNames.contains(family)
+    }
+
+    /// The font pagination measures with -- falls back to the system font until a downloadable
+    /// family has actually been activated, so measuring and drawing always agree.
+    static func uiFont(_ family: String, size: CGFloat) -> UIFont {
+        guard !family.isEmpty, UIFont.familyNames.contains(family) else { return .systemFont(ofSize: size) }
+        return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: family]), size: size)
+    }
+
+    static func font(_ family: String, size: CGFloat) -> Font {
+        Font(uiFont(family, size: size) as CTFont)
+    }
+
+    /// Downloads (first time) or re-activates (every launch -- downloaded system fonts aren't
+    /// registered automatically) a font family. `progress` gets 0...1 while downloading.
+    static func ensureAvailable(_ family: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Bool {
+        if isInstalled(family) { return true }
+        let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family] as CFDictionary)
+        let once = ResumeOnce()
+        return await withCheckedContinuation { continuation in
+            CTFontDescriptorMatchFontDescriptorsWithProgressHandler([descriptor] as CFArray, nil) { state, info in
+                let dict = info as NSDictionary
+                switch state {
+                case .downloading:
+                    if let percent = dict[kCTFontDescriptorMatchingPercentage as String] as? Double {
+                        progress(percent / 100)
+                    }
+                case .didFinish:
+                    once.run { continuation.resume(returning: true) }
+                case .didFailWithError:
+                    once.run { continuation.resume(returning: false) }
+                default:
+                    break
+                }
+                return true
+            }
+        }
+    }
+
+    private final class ResumeOnce: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func run(_ body: () -> Void) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !done else { return }
+            done = true
+            body()
+        }
+    }
+}
+
+/// 背景图片: a photo of the user's choosing as the reading background, instead of a flat theme
+/// colour. Stored as one JPEG in Application Support; `ReaderSettingsKey.backgroundImageStamp`
+/// (0 = none) changes on every new pick so views reload it.
+enum ReaderBackgroundImage {
+    private static var cache: (stamp: Double, image: UIImage)?
+
+    private static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("reader_background.jpg")
+    }
+
+    /// Saves a picked image (downscaled to screen-ish size) and returns the new stamp.
+    static func save(_ data: Data) -> Double? {
+        guard let image = UIImage(data: data) else { return nil }
+        let maxSide: CGFloat = 2400
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let resized = UIGraphicsImageRenderer(size: target).image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
+        guard let jpeg = resized.jpegData(compressionQuality: 0.85),
+              (try? jpeg.write(to: fileURL, options: .atomic)) != nil else { return nil }
+        let stamp = Date().timeIntervalSince1970
+        cache = (stamp, resized)
+        return stamp
+    }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+        cache = nil
+    }
+
+    static func image(stamp: Double) -> UIImage? {
+        guard stamp > 0 else { return nil }
+        if let cache, cache.stamp == stamp { return cache.image }
+        guard let image = UIImage(contentsOfFile: fileURL.path) else { return nil }
+        cache = (stamp, image)
+        return image
+    }
+}
+
+/// The page background: the chosen photo if there is one, otherwise the theme colour.
+struct ReaderBackgroundView: View {
+    let color: Color
+    @AppStorage(ReaderSettingsKey.backgroundImageStamp) private var stamp: Double = 0
+
+    var body: some View {
+        if let image = ReaderBackgroundImage.image(stamp: stamp) {
+            GeometryReader { geo in
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            }
+        } else {
+            color
+        }
+    }
+}
+
+/// The four line/paragraph-spacing presets in the reference app's settings panel (compact →
+/// loose), each drawn as a little stack of lines.
+enum ReaderSpacingPreset: CaseIterable, Identifiable {
+    case compact, standard, relaxed, loose
+
+    var id: Self { self }
+
+    var lineSpacing: Double {
+        switch self {
+        case .compact: return 4
+        case .standard: return 8
+        case .relaxed: return 12
+        case .loose: return 18
+        }
+    }
+
+    var paragraphSpacing: Double {
+        switch self {
+        case .compact: return 4
+        case .standard: return 8
+        case .relaxed: return 16
+        case .loose: return 24
+        }
+    }
+
+    var lineCount: Int {
+        switch self {
+        case .compact: return 5
+        case .standard: return 4
+        case .relaxed: return 3
+        case .loose: return 3
+        }
+    }
+
+    var gap: CGFloat {
+        switch self {
+        case .compact: return 2
+        case .standard: return 3
+        case .relaxed: return 4
+        case .loose: return 6
+        }
+    }
+}

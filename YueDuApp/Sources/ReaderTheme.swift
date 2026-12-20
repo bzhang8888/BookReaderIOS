@@ -273,6 +273,10 @@ enum ReaderSettingsKey {
     /// adjustable separately, not just one shared padding value. Each defaults to 16 (matching what
     /// the previous hardcoded `.padding()` used).
     static let pageMarginTop = "reader.pageMarginTop"
+    /// Reading font family ("" = system), see `ReaderFontOption`.
+    static let fontName = "reader.fontName"
+    /// When the 背景图片 was last picked (0 = none), see `ReaderBackgroundImage`.
+    static let backgroundImageStamp = "reader.backgroundImageStamp"
     static let pageMarginBottom = "reader.pageMarginBottom"
     static let pageMarginLeading = "reader.pageMarginLeading"
     static let pageMarginTrailing = "reader.pageMarginTrailing"

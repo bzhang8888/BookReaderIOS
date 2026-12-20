@@ -24,6 +24,8 @@ struct BookOpenerView: View {
     /// "position within a list of things" to resume). Defaults to 0 (no saved position) so every
     /// existing call site that doesn't know/care about this keeps compiling unchanged.
     var resumeCharacterOffset: Int = 0
+    /// 听书: start reading aloud once the chapter has loaded (text books only).
+    var startsReadAloud: Bool = false
 
     var body: some View {
         switch source.bookSourceType {
@@ -41,7 +43,7 @@ struct BookOpenerView: View {
             ReaderView(
                 source: source, bookUrl: bookUrl, tocUrl: tocUrl, chapters: chapters,
                 currentIndex: currentIndex, bookTitle: bookTitle, bookAuthor: bookAuthor,
-                resumeCharacterOffset: resumeCharacterOffset
+                resumeCharacterOffset: resumeCharacterOffset, startsReadAloud: startsReadAloud
             )
         }
     }

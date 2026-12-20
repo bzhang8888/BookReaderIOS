@@ -32,6 +32,7 @@ struct PagedChapterReaderView: View {
     let text: String
     let style: PageTurnStyle
     let fontSize: Double
+    var fontName: String = ""
     let lineSpacing: Double
     let paragraphSpacing: Double
     let textColor: Color
@@ -139,12 +140,12 @@ struct PagedChapterReaderView: View {
     }
 
     private func paginationKey(size: CGSize) -> String {
-        "\(text.count)-\(text.hashValue)-\(fontSize)-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
+        "\(text.count)-\(text.hashValue)-\(fontSize)-\(fontName)-\(ReaderFontOption.isInstalled(fontName))-\(lineSpacing)-\(paragraphSpacing)-\(Int(size.width))-\(Int(size.height))"
     }
 
     private func repaginate(size: CGSize) async {
         guard size.width > 0, size.height > 0 else { return }
-        let font = UIFont.systemFont(ofSize: fontSize)
+        let font = ReaderFontOption.uiFont(fontName, size: fontSize)
         let pages = ChapterPaginator.paginate(
             text: text, font: font, lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing, pageSize: size
         )
@@ -178,7 +179,7 @@ struct PagedChapterReaderView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(backgroundColor)
+        .background { ReaderBackgroundView(color: backgroundColor) }
     }
 
     @ViewBuilder
@@ -192,7 +193,7 @@ struct PagedChapterReaderView: View {
                 return partial + Text(segment.text).foregroundStyle(textColor)
             }
         }
-        .font(.system(size: fontSize))
+        .font(ReaderFontOption.font(fontName, size: fontSize))
         .lineSpacing(lineSpacing)
         .background(isSpeaking ? Color.accentColor.opacity(0.15) : Color.clear)
     }
