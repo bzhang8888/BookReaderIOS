@@ -195,6 +195,9 @@ struct ReaderMoreSettingsSheet: View {
                     Toggle("音量键翻页", isOn: $volumeKeyPageEnabled)
                     // Scroll mode and the 翻页 modes each have their own grid; the screen opens on the
                     // one for the current mode.
+                    NavigationLink("页眉页脚") {
+                        ReaderTipSettingsView()
+                    }
                     NavigationLink("点击区域设置") {
                         TapZoneConfigView(initialMode: pageTurnStyle.isPaginated ? .paged : .scroll)
                     }

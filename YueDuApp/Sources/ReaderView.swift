@@ -133,6 +133,8 @@ struct ReaderView: View {
     @AppStorage(ReaderSettingsKey.autoScrollInterval) private var autoScrollInterval: Double = 3.0
     @AppStorage(ReaderSettingsKey.tapZoneGrid) private var tapZoneGridRaw: String = ReaderTapZoneGrid.standardEncoded
     @AppStorage(ReaderSettingsKey.tapZoneGridPaged) private var pagedTapZoneGridRaw: String = ReaderTapZoneGrid.pagedStandardEncoded
+    @AppStorage(ReaderSettingsKey.tipLayout) private var tipLayoutRaw = ReaderTipLayout.standard.encoded()
+    private var tipLayout: ReaderTipLayout { ReaderTipLayout.decode(tipLayoutRaw) }
     @AppStorage(ReaderSettingsKey.volumeKeyPage) private var volumeKeyPageEnabled: Bool = false
     @State private var volumeButtonController = VolumeButtonPageTurnController()
     @AppStorage(ReaderSettingsKey.eyeCareEnabled) private var eyeCareEnabled: Bool = false
@@ -721,13 +723,17 @@ struct ReaderView: View {
                         readAloudBar
                             .padding(.horizontal, 12)
                     }
-                    Text(chapterProgressText)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    // 页脚 (页眉页脚 settings): page + progress | time + battery by default.
+                    if tipLayout.showFooter {
+                        ReaderTipBar(
+                            left: tipLayout.footerLeft, center: tipLayout.footerCenter, right: tipLayout.footerRight,
+                            context: tipContext
+                        )
                         .padding(.horizontal)
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity)
                         .background(.ultraThinMaterial)
+                    }
                 }
             }
         }
@@ -881,19 +887,17 @@ struct ReaderView: View {
                 // Matches the reference reading app's chrome-hidden state: a slim chapter-name
                 // readout stays up top even with the rest of the menu gone (paired with the
                 // symmetric bottom-edge footer below).
-                HStack {
-                    Text(displayTitle(at: currentIndex))
-                        .lineLimit(1)
-                    Spacer()
-                    Text(bookTitle)
-                        .lineLimit(1)
+                // 页眉 (页眉页脚 settings): chapter | book by default.
+                if tipLayout.showHeader {
+                    ReaderTipBar(
+                        left: tipLayout.headerLeft, center: tipLayout.headerCenter, right: tipLayout.headerRight,
+                        context: tipContext
+                    )
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial)
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .background(.ultraThinMaterial)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: isChromeVisible)
@@ -1953,6 +1957,25 @@ struct ReaderView: View {
         displayTitles = await Task.detached(priority: .userInitiated) {
             ReplaceRuleApplier.displayTitles(rules, titles: titles, bookName: bookName, sourceUrl: sourceUrl)
         }.value
+    }
+
+    /// What the 页眉 / 页脚 slots show right now.
+    private func tipContext(now: Date) -> ReaderTipContext {
+        var page: Int?
+        var pageCount: Int?
+        if pageTurnStyle.isPaginated, let pagedPageProgress {
+            page = pagedPageProgress.current
+            pageCount = pagedPageProgress.total
+        } else if let pageLayout, !pageLayout.pages.isEmpty {
+            page = currentPageIndexInChapter + 1
+            pageCount = pageLayout.pages.count
+        }
+        let level = UIDevice.current.batteryLevel
+        return ReaderTipContext(
+            chapterTitle: displayTitle(at: currentIndex), bookTitle: bookTitle, page: page, pageCount: pageCount,
+            chapterNumber: currentIndex + 1, chapterCount: chapters.count, progressText: wholeBookProgressText,
+            now: now, batteryLevel: level < 0 ? nil : Double(level)
+        )
     }
 
     /// Which paragraph of the current chapter contains this character offset.
