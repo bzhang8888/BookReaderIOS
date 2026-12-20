@@ -214,6 +214,9 @@ struct MangaReaderView: View {
                 .components(separatedBy: "\n")
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
+                // A content rule that returns HTML now yields `<img src="…">` lines (正文插图) rather
+                // than nothing; request options (`,{…}`) aren't part of the address AsyncImage loads.
+                .map { RuleURLOptions.parse(ChapterImage.url(in: $0) ?? $0).url }
                 .compactMap { URL(string: URLResolver.resolve($0, against: chapter.url)) }
             try? await env.shelfStore.updateProgress(
                 bookUrl: bookUrl, chapterIndex: chapter.index, chapterTitle: chapter.title, characterOffset: 0

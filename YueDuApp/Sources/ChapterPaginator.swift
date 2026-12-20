@@ -1,4 +1,5 @@
 import UIKit
+import WebBookOrchestrator
 
 /// Splits chapter text into real, screen-measured pages -- SwiftUI has no "how much text fits in
 /// this frame" API of its own, so this uses the standard TextKit pagination recipe: attach one
@@ -36,6 +37,7 @@ enum ChapterPaginator {
         let textStorage = NSTextStorage(
             string: text, attributes: [.font: font, .paragraphStyle: paragraphStyle, .kern: kerning]
         )
+        reserveImageSpace(in: textStorage, text: text, pageSize: pageSize, paragraphSpacing: paragraphSpacing)
         let layoutManager = NSLayoutManager()
         textStorage.addLayoutManager(layoutManager)
 
@@ -57,5 +59,30 @@ enum ChapterPaginator {
             consumedLength = charRange.location + charRange.length
         }
         return pages.isEmpty ? [NSRange(location: 0, length: fullLength)] : pages
+    }
+
+    /// 正文插图: an image line (`ChapterImage`) is laid out as a single, unbreakable line exactly as
+    /// tall as the reader draws the picture -- a hair-thin font and clipping so the address itself
+    /// never wraps -- so pages break around pictures the same way they're drawn, and the text's
+    /// character indices stay untouched.
+    private static func reserveImageSpace(in storage: NSTextStorage, text: String, pageSize: CGSize, paragraphSpacing: CGFloat) {
+        guard text.contains("<img") else { return }
+        let height = CGFloat(ChapterImage.displayHeight(width: Double(pageSize.width), pageHeight: Double(pageSize.height)))
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = height
+        style.maximumLineHeight = height
+        style.paragraphSpacing = paragraphSpacing
+        style.lineBreakMode = .byClipping
+        let attributes: [NSAttributedString.Key: Any] = [.paragraphStyle: style, .font: UIFont.systemFont(ofSize: 1), .kern: 0]
+        let fullLength = storage.length
+        var location = 0
+        for paragraph in text.components(separatedBy: "\n") {
+            let length = (paragraph as NSString).length
+            if ChapterImage.isImageLine(paragraph) {
+                // The paragraph's own "\n" too, so the whole paragraph carries one style.
+                storage.addAttributes(attributes, range: NSRange(location: location, length: min(length + 1, fullLength - location)))
+            }
+            location += length + 1
+        }
     }
 }

@@ -56,6 +56,9 @@ targets:
         # our networking code even runs.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        # 正文插图's full-screen viewer shares the picture; the share sheet's 「存储图像」 writes it
+        # to Photos, which iOS only allows (instead of crashing) when this text exists.
+        NSPhotoLibraryAddUsageDescription: 用于把正文插图保存到相册
         # Lets read-aloud (AVSpeechSynthesizer) keep speaking and respond to lock-screen/Control
         # Center transport controls after the app backgrounds -- without this, TTS playback and
         # MPRemoteCommandCenter commands stop the moment the screen locks.

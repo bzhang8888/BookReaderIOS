@@ -87,6 +87,10 @@ struct ReaderView: View {
     @State private var isShowingContentSearch = false
     @State private var isShowingAISummary = false
     @State private var isShowingDictLookup = false
+    /// 正文插图 opened full screen, and where the page's pictures are on screen (taps are handled
+    /// centrally, so they're matched against these frames -- see `ChapterImageHitRegistry`).
+    @State private var viewedImage: ViewedChapterImage?
+    @State private var imageHits = ChapterImageHitRegistry()
     @State private var isShowingContentEdit = false
     @State private var isShowingWebSearch = false
     @State private var isShowingReplaceRules = false
@@ -500,7 +504,11 @@ struct ReaderView: View {
                     onRequestNextChapter: { goTo(currentIndex + 1) },
                     onPageChanged: { current, total in pagedPageProgress = (current, total) },
                     onFirstParagraphChanged: { pagedFirstParagraphIndex = $0 },
-                    resolveTap: { resolvePagedTap(at: $0) }
+                    resolveTap: { resolvePagedTap(at: $0) },
+                    imageSource: source,
+                    imageReferer: chapter.url,
+                    imageHits: imageHits,
+                    onViewImage: { viewedImage = ViewedChapterImage(address: $0) }
                 )
             } else {
                 scrollModeBody()
@@ -1028,6 +1036,9 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $isShowingDictLookup) {
             DictLookupView(initialWord: paragraphMenuText)
+        }
+        .fullScreenCover(item: $viewedImage) { image in
+            ChapterImageViewer(address: image.address, source: source, referer: chapter.url)
         }
         .sheet(isPresented: $isShowingContentEdit) {
             ChapterEditView(source: source, chapter: chapter, bookUrl: bookUrl, currentText: text) { edited in
@@ -1697,6 +1708,7 @@ struct ReaderView: View {
     /// a `GeometryReader`-measured local size, matching the same approximation already used for the
     /// scroll content's own sizing a few lines up in `body`.
     private func handleTap(at location: CGPoint) {
+        if openTappedImage(at: location) { return }
         let screenSize = UIScreen.main.bounds.size
         let col = min(2, max(0, Int(location.x / (screenSize.width / 3))))
         let row = min(2, max(0, Int(location.y / (screenSize.height / 3))))
@@ -1706,6 +1718,7 @@ struct ReaderView: View {
     /// 翻页 modes' tap zones: page turns are handed back to the paged view (it owns the page and
     /// its animation), everything else is done here.
     private func resolvePagedTap(at location: CGPoint) -> PagedTapResult {
+        if openTappedImage(at: location) { return .handled }
         let screen = UIScreen.main.bounds.size
         let zone = ReaderTapZoneGrid.zone(x: location.x, y: location.y, width: screen.width, height: screen.height)
         let action = ReaderTapZoneGrid.decode(pagedTapZoneGridRaw, fallback: .pagedStandard).action(row: zone.row, col: zone.col)
@@ -1716,6 +1729,14 @@ struct ReaderView: View {
             perform(action)
             return .handled
         }
+    }
+
+    /// A tap on a 正文插图 opens it full screen (like Legado) -- only while the menu is hidden; with
+    /// the menu up, a tap keeps doing what the tap zones say (usually: hide the menu).
+    private func openTappedImage(at location: CGPoint) -> Bool {
+        guard !isChromeVisible, let address = imageHits.address(at: location) else { return false }
+        viewedImage = ViewedChapterImage(address: address)
+        return true
     }
 
     private func perform(_ action: ReaderTapZoneAction) {
@@ -2219,16 +2240,28 @@ struct ReaderView: View {
     }
 
     /// One paragraph through `ReaderParagraphText` (highlight rules, 首行缩进, 字距, 字重,
-    /// 两端对齐).
+    /// 两端对齐) -- or, for an image line, the picture at the height pagination reserved for it.
+    @ViewBuilder
     private func paragraphView(_ paragraph: String, indented: Bool) -> some View {
-        let normalized = indented ? String(paragraph.drop(while: \.isWhitespace)) : paragraph
-        return ReaderParagraphText(
-            prefix: indented && paragraphIndent > 0 ? String(repeating: "　", count: paragraphIndent) : "",
-            segments: HighlightRuleApplier.segments(highlightRules, in: normalized),
-            font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
-            color: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
-            lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
-        )
+        if let address = ChapterImage.url(in: paragraph) {
+            ChapterImageView(
+                address: address,
+                height: CGFloat(ChapterImage.displayHeight(
+                    width: Double(scrollPageSize.width), pageHeight: Double(scrollPageSize.height)
+                )),
+                source: source, referer: chapter.url, hits: imageHits
+            )
+        } else {
+            ReaderParagraphText(
+                prefix: indented && paragraphIndent > 0 ? String(repeating: "　", count: paragraphIndent) : "",
+                segments: HighlightRuleApplier.segments(
+                    highlightRules, in: indented ? String(paragraph.drop(while: \.isWhitespace)) : paragraph
+                ),
+                font: ReaderFontOption.uiFont(fontName, size: fontSize, weight: ReaderTextWeight(stored: fontWeightRaw)),
+                color: theme.textColor(for: colorScheme, customText: Color(hex: customThemeTextHex)),
+                lineSpacing: lineSpacing, kerning: CGFloat(ReaderLetterSpacing.clamped(letterSpacing)), justified: justifyText
+            )
+        }
     }
 
     /// Prepends `paragraphIndent` full-width spaces before running the paragraph through
@@ -2856,6 +2889,37 @@ struct ReaderView: View {
     /// `isCurrentChapter` is false.
     @ViewBuilder
     private func paragraphContextMenuItems(_ chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool) -> some View {
+        if let address = ChapterImage.url(in: chunk.text) {
+            imageContextMenuItems(address: address, chunk: chunk, isCurrentChapter: isCurrentChapter)
+        } else {
+            textContextMenuItems(chunk, isCurrentChapter: isCurrentChapter)
+        }
+    }
+
+    /// A picture's long-press menu: the text actions make no sense for an `<img>` line.
+    @ViewBuilder
+    private func imageContextMenuItems(address: String, chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool) -> some View {
+        Button {
+            viewedImage = ViewedChapterImage(address: address)
+        } label: {
+            Label("查看大图", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
+        Button {
+            UIPasteboard.general.string = RuleURLOptions.parse(address).url
+        } label: {
+            Label("复制图片链接", systemImage: "link")
+        }
+        if isCurrentChapter {
+            Button {
+                addBookmark(forParagraph: chunk)
+            } label: {
+                Label("添加书签", systemImage: "bookmark")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func textContextMenuItems(_ chunk: ChapterPageLayout.Chunk, isCurrentChapter: Bool) -> some View {
         Button {
             openTextSelection(for: chunk, isCurrentChapter: isCurrentChapter)
         } label: {

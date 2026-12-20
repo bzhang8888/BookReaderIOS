@@ -10,7 +10,7 @@ import Foundation
 public enum ReadAloudTextFilter {
     public static func isSpeakable(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty, !ChapterImage.isImageLine(trimmed) else { return false }
         return trimmed.unicodeScalars.contains { !nonSpokenCharacterSet.contains($0) }
     }
 

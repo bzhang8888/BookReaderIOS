@@ -63,11 +63,20 @@ struct PagedChapterReaderView: View {
     /// The reader's configurable 3×3 tap zones (screen coordinates in, what to do out); `nil` keeps
     /// the fixed left / middle / right layout.
     var resolveTap: ((CGPoint) -> PagedTapResult)? = nil
+    /// 正文插图: whose headers / which page to download pictures with, where they are on screen
+    /// (for the parent's tap handling), and how to open one full screen from its long-press menu.
+    var imageSource: BookSource? = nil
+    var imageReferer: String? = nil
+    var imageHits: ChapterImageHitRegistry? = nil
+    var onViewImage: ((String) -> Void)? = nil
     @AppStorage(ReaderSettingsKey.letterSpacing) private var letterSpacing: Double = 0
     @AppStorage(ReaderSettingsKey.fontWeight) private var fontWeightRaw = ReaderTextWeight.regular.rawValue
     @AppStorage(ReaderSettingsKey.justifyText) private var justifyText = true
 
     @State private var layout: ChapterPageLayout?
+    /// The page size the current layout was measured for -- a picture is drawn at the height
+    /// pagination reserved for it, which depends on it.
+    @State private var pageSize: CGSize = .zero
     @State private var currentPageIndex: Int = 0
     @State private var transition: PageTransitionState?
     @State private var transitionProgress: CGFloat = 0
@@ -173,6 +182,7 @@ struct PagedChapterReaderView: View {
         } else {
             currentPageIndex = initialAnchor == .first ? 0 : max(newLayout.pages.count - 1, 0)
         }
+        pageSize = size
         layout = newLayout
         lastPaginatedText = text
         transition = nil
@@ -195,6 +205,43 @@ struct PagedChapterReaderView: View {
 
     @ViewBuilder
     private func styledChunk(_ chunk: ChapterPageLayout.Chunk) -> some View {
+        if let address = ChapterImage.url(in: chunk.text) {
+            imageChunk(address)
+        } else {
+            textChunk(chunk)
+        }
+    }
+
+    /// 仿真 hosts each page in UIKit, where tap points don't line up with SwiftUI's frames, so
+    /// there the picture opens from its long-press menu only.
+    @ViewBuilder
+    private func imageChunk(_ address: String) -> some View {
+        let picture = ChapterImageView(
+            address: address,
+            height: CGFloat(ChapterImage.displayHeight(width: Double(pageSize.width), pageHeight: Double(pageSize.height))),
+            source: imageSource, referer: imageReferer,
+            hits: style == .curl ? nil : imageHits
+        )
+        if let onViewImage {
+            picture.contextMenu {
+                Button {
+                    onViewImage(address)
+                } label: {
+                    Label("查看大图", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                Button {
+                    UIPasteboard.general.string = RuleURLOptions.parse(address).url
+                } label: {
+                    Label("复制图片链接", systemImage: "link")
+                }
+            }
+        } else {
+            picture
+        }
+    }
+
+    @ViewBuilder
+    private func textChunk(_ chunk: ChapterPageLayout.Chunk) -> some View {
         let isSpeaking = readAloudParagraphIndex == chunk.paragraphIndex
         ReaderParagraphText(
             prefix: "",
