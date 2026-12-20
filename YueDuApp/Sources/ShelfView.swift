@@ -68,6 +68,8 @@ struct ShelfView: View {
     @AppStorage(ShelfDisplaySettings.layoutKey) private var layoutRaw = ShelfLayout.list.rawValue
     private var layout: ShelfLayout { ShelfLayout(stored: layoutRaw) }
     private static var didAutoCheckThisLaunch = false
+    /// WebDAV 同步阅读进度: shelf positions saved further on elsewhere are taken over once per launch.
+    private static var didPullProgressThisLaunch = false
     private static var didSyncLocalThisLaunch = false
     /// CI's screenshot runs pass one of these launch arguments; a real launch never does.
     private static var isUITesting: Bool {
@@ -151,6 +153,13 @@ struct ShelfView: View {
                     await env.syncLocalShelf()
                 }
                 await reload()
+                if !Self.didPullProgressThisLaunch, !Self.isUITesting {
+                    Self.didPullProgressThisLaunch = true
+                    Task {
+                        let changed = (try? await ReadingProgressCloud.pullAll(shelfStore: env.shelfStore, httpClient: env.httpClient)) ?? 0
+                        if changed > 0 { await reload() }
+                    }
+                }
                 // Legado's 自动刷新: one check per app launch, quietly -- only a note when
                 // something actually updated. Never during CI screenshot runs.
                 guard autoRefreshOnLaunch, !Self.didAutoCheckThisLaunch, !Self.isUITesting else { return }
@@ -1409,7 +1418,8 @@ struct ShelfBookResumeView: View {
                     source: source, bookUrl: book.bookUrl, tocUrl: book.tocUrl, chapters: chapters,
                     currentIndex: resumeIndex, bookTitle: book.name, bookAuthor: book.author,
                     resumeCharacterOffset: book.lastReadChapterIndex == resumeIndex ? book.lastReadCharacterOffset : 0,
-                    startsReadAloud: startsReadAloud
+                    startsReadAloud: startsReadAloud,
+                    syncsCloudProgress: true
                 )
             } else if let errorMessage {
                 ContentUnavailableView("无法打开", systemImage: "exclamationmark.triangle", description: Text(errorMessage))

@@ -40,6 +40,7 @@ struct BackupSettingsView: View {
     /// it; it's switched on for them once, like it is for everyone else.
     @AppStorage("backup.readingTimeOffered") private var readingTimeOffered = false
     @AppStorage("backup.offeredCategories") private var offeredCategoriesRaw = ""
+    @AppStorage(ReadingProgressSync.enabledKey) private var syncBookProgress = true
 
     private var enabledCategories: Set<BackupCategory> {
         Set(enabledCategoriesRaw.split(separator: ",").compactMap { BackupCategory(rawValue: String($0)) })
@@ -58,6 +59,16 @@ struct BackupSettingsView: View {
                     .onChange(of: password) { _, newValue in
                         KeychainStore.set(newValue, forKey: "webdav.password")
                     }
+            }
+
+            Section {
+                Toggle("同步阅读进度", isOn: $syncBookProgress)
+                Button("立即同步书架上的阅读进度") { Task { await pullAllProgress() } }
+                    .disabled(isWorking || baseURL.isEmpty || !syncBookProgress)
+            } header: {
+                Text("阅读进度")
+            } footer: {
+                Text("和 Legado 一样存在这个文件夹的 bookProgress 里：从书架继续阅读时，如果别的设备读得更靠后会自动跳过去；离开阅读页或切到后台时上传当前进度。安卓「阅读」指向同一个文件夹就能互通。")
             }
 
             Section("备份内容") {
@@ -139,6 +150,19 @@ struct BackupSettingsView: View {
         }
         readingTimeOffered = true
         offeredCategoriesRaw = offered.sorted().joined(separator: ",")
+    }
+
+    /// 同步阅读进度 for the whole shelf at once.
+    private func pullAllProgress() async {
+        isWorking = true
+        statusMessage = nil
+        do {
+            let changed = try await ReadingProgressCloud.pullAll(shelfStore: env.shelfStore, httpClient: env.httpClient)
+            statusMessage = changed > 0 ? "已从云端更新 \(changed) 本书的阅读进度" : "书架上的阅读进度都已是最新"
+        } catch {
+            statusMessage = "同步阅读进度失败: " + FriendlyError.message(for: error)
+        }
+        isWorking = false
     }
 
     private func setCategory(_ category: BackupCategory, enabled: Bool) {

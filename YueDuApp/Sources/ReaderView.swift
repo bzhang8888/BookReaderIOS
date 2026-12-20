@@ -97,6 +97,9 @@ struct ReaderView: View {
     /// being edited.
     @State private var annotations: [TextAnnotation] = []
     @State private var editingAnnotation: TextAnnotation?
+    /// WebDAV 同步阅读进度: checked once after the first chapter loads; the last position uploaded.
+    @State private var hasPulledCloudProgress = false
+    @State private var lastUploadedProgress = ""
     @State private var imageHits = ChapterImageHitRegistry()
     @State private var isShowingContentEdit = false
     @State private var isShowingWebSearch = false
@@ -329,8 +332,10 @@ struct ReaderView: View {
     /// site knows the book's saved position (see `BookOpenerView`).
     init(
         source: BookSource, bookUrl: String, tocUrl: String, chapters: [BookChapter], currentIndex: Int,
-        bookTitle: String, bookAuthor: String? = nil, resumeCharacterOffset: Int = 0, startsReadAloud: Bool = false
+        bookTitle: String, bookAuthor: String? = nil, resumeCharacterOffset: Int = 0, startsReadAloud: Bool = false,
+        syncsCloudProgress: Bool = false
     ) {
+        self.syncsCloudProgress = syncsCloudProgress
         self._pendingAutoReadAloud = State(initialValue: startsReadAloud)
         self._source = State(initialValue: source)
         self._bookUrl = State(initialValue: bookUrl)
@@ -341,6 +346,10 @@ struct ReaderView: View {
         self._currentIndex = State(initialValue: currentIndex)
         self._pendingResumeCharacterOffset = State(initialValue: resumeCharacterOffset > 0 ? resumeCharacterOffset : nil)
     }
+
+    /// WebDAV 同步阅读进度: whether opening takes over a position saved further on elsewhere --
+    /// only when resuming from the shelf, never over a chapter or bookmark picked on purpose.
+    private let syncsCloudProgress: Bool
 
     private var chapter: BookChapter { chapters[currentIndex] }
     private var paragraphs: [String] { text.components(separatedBy: "\n") }
@@ -1170,6 +1179,7 @@ struct ReaderView: View {
             pendingPageStepTask = nil
             saveReadingProgress()
             readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: bookAuthor ?? "", pause: true)
+            pushCloudProgress()
             // Matches Legado_Max's `BaseReadBookActivity` only ever calling `setOrientation()` on
             // itself -- leaving the reader hands orientation control back to whatever the rest of the
             // app (书架/发现/我的) uses, rather than the lock leaking into every other screen.
@@ -1192,6 +1202,7 @@ struct ReaderView: View {
             if newPhase != .active {
                 saveReadingProgress()
                 readingTime.save(to: env.readingTimeStore, bookName: bookTitle, author: bookAuthor ?? "", pause: true)
+                pushCloudProgress()
             } else {
                 readingTime.activity()
             }
@@ -3163,6 +3174,10 @@ struct ReaderView: View {
             }
         }
         isLoading = false
+        if syncsCloudProgress, !hasPulledCloudProgress, errorMessage == nil, !text.isEmpty {
+            hasPulledCloudProgress = true
+            Task { await pullCloudProgress() }
+        }
         if pendingAutoReadAloud, !text.isEmpty {
             pendingAutoReadAloud = false
             beginReadAloud(startIndex: paragraphIndex(atCharacterOffset: pendingResumeCharacterOffset ?? 0))
@@ -3435,6 +3450,54 @@ struct ReaderView: View {
                 bookUrl: bookUrl, chapterIndex: chapter.index, chapterTitle: chapter.title, characterOffset: offset
             )
         }
+    }
+
+    /// Where reading is in the current chapter: the page's start in scroll mode, the first
+    /// paragraph on the page in 翻页 modes.
+    private var currentCharacterOffset: Int {
+        if !pageTurnStyle.isPaginated, let pageLayout, pageLayout.pages.indices.contains(currentPageIndexInChapter) {
+            return pageLayout.pages[currentPageIndexInChapter].location
+        }
+        return paragraphs.prefix(pagedFirstParagraphIndex).reduce(0) { $0 + ($1 as NSString).length + 1 }
+    }
+
+    /// WebDAV 同步阅读进度 (Legado's syncBookProgress): a position saved further on from another
+    /// device -- or Legado on the same WebDAV folder -- is taken over, with a note saying so.
+    private func pullCloudProgress() async {
+        guard let client = WebDAVSettings.progressClient(httpClient: env.httpClient),
+              let remote = await ReadingProgressSync.download(client, name: bookTitle, author: bookAuthor ?? ""),
+              chapters.indices.contains(remote.durChapterIndex),
+              remote.isAhead(ofChapter: currentIndex, offset: currentCharacterOffset) else { return }
+        let title = remote.durChapterTitle ?? displayTitle(at: remote.durChapterIndex)
+        if remote.durChapterIndex == currentIndex {
+            // Same chapter: only scroll mode can move to a position inside it.
+            guard !pageTurnStyle.isPaginated, let pageLayout,
+                  let page = pageLayout.pages.firstIndex(where: { $0.location + $0.length > remote.durChapterPos }) else { return }
+            flingDriver.stop()
+            dragOffset = 0
+            currentPageIndexInChapter = page
+        } else {
+            if !pageTurnStyle.isPaginated, remote.durChapterPos > 0 { pendingResumeCharacterOffset = remote.durChapterPos }
+            goTo(remote.durChapterIndex)
+        }
+        showToast("已同步云端进度：\(title)")
+    }
+
+    /// Uploads where reading is now (leaving the reader, app to the background) for a book on the
+    /// shelf; skipped when that exact position already went up.
+    private func pushCloudProgress() {
+        guard isBookInShelf, !isLoading, !text.isEmpty, chapters.indices.contains(currentIndex) else { return }
+        let offset = currentCharacterOffset
+        let key = "\(currentIndex):\(offset)"
+        guard key != lastUploadedProgress else { return }
+        lastUploadedProgress = key
+        ReadingProgressCloud.upload(
+            WebDAVBookProgress(
+                name: bookTitle, author: bookAuthor ?? "", chapterIndex: currentIndex, characterOffset: offset,
+                chapterTitle: chapter.title, at: Date()
+            ),
+            httpClient: env.httpClient
+        )
     }
 
     /// Fires a best-effort background fetch for the next `prefetchChapterCount` chapters so tapping
