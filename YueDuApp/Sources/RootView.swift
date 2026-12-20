@@ -333,7 +333,8 @@ struct RootView: View {
             } else {
                 _ = try await env.localBookStore.add(LocalBook(title: title, chapters: chapters))
             }
-            localBookImportResult = "已导入《\(title)》，共 \(chapters.count) 章。在 书架 右上角菜单 → 本地书籍 里可以找到。"
+            await env.syncLocalShelf()
+            localBookImportResult = "已导入《\(title)》，共 \(chapters.count) 章，已放在书架的「本地」分组里。"
         } catch {
             localBookImportResult = "导入失败: \(error.localizedDescription)"
         }

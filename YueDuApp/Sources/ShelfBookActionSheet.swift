@@ -48,6 +48,13 @@ struct ShelfBookActionSheet: View {
         ]
     }
 
+    /// 听书 / 更新 / 缓存 / 换源 / 自动更新 need a book source -- not offered for 本地 books.
+    private var shownItems: [Item] {
+        guard book.isLocal else { return items }
+        let online: Set<ShelfBookAction> = [.listen, .update, .cache, .changeSource, .autoUpdate]
+        return items.filter { !online.contains($0.action) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
@@ -59,7 +66,7 @@ struct ShelfBookActionSheet: View {
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 18) {
-                ForEach(items) { item in
+                ForEach(shownItems) { item in
                     Button(role: item.role) {
                         onAction(item.action)
                         dismiss()

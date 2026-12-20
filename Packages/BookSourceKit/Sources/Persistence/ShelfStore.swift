@@ -190,6 +190,24 @@ public actor ShelfStore {
         try await store.save(books)
     }
 
+    /// Brings the shelf's local-book entries (`local://<id>`) in line with the local books in one
+    /// write -- adds missing ones, drops ones whose book was deleted, refreshes title / chapter
+    /// count / newer progress. Returns whether anything changed.
+    @discardableResult
+    public func syncLocalBooks(_ local: [LocalBook]) async throws -> Bool {
+        var books = try await all()
+        let plan = LocalShelfSync.plan(shelf: books, local: local)
+        guard !plan.isEmpty else { return false }
+        let removed = Set(plan.remove)
+        books.removeAll { removed.contains($0.bookUrl) }
+        for updated in plan.update {
+            if let index = books.firstIndex(where: { $0.bookUrl == updated.bookUrl }) { books[index] = updated }
+        }
+        books.append(contentsOf: plan.add)
+        try await store.save(books)
+        return true
+    }
+
     public func setPinned(bookUrl: String, pinned: Bool) async throws {
         var books = try await all()
         guard let idx = books.firstIndex(where: { $0.bookUrl == bookUrl }) else { return }

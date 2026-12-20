@@ -160,6 +160,9 @@ struct LocalBookListView: View {
     }
 
     private func reload() async {
+        // Every change here (import, re-import, delete) goes through reload; keep the shelf's
+        // 本地 entries matching.
+        await env.syncLocalShelf()
         let all = (try? await env.localBookStore.all()) ?? []
         books = all.sorted { ($0.lastReadAt ?? $0.addedAt) > ($1.lastReadAt ?? $1.addedAt) }
     }
@@ -253,6 +256,7 @@ struct LocalBookListView: View {
         Task {
             for book in toDelete {
                 try? await env.localBookStore.remove(id: book.id)
+                try? await env.bookmarkStore.removeAll(bookIdentifier: book.id)
             }
             await reload()
         }

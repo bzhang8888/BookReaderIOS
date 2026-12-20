@@ -305,7 +305,7 @@ struct ExploreView: View {
     }
 
     private func reloadShelfKeys() async {
-        let shelfBooks = (try? await env.shelfStore.all()) ?? []
+        let shelfBooks = ((try? await env.shelfStore.all()) ?? []).filter { !$0.isLocal }
         shelfKeys = Set(shelfBooks.map { GroupedSearchResult.groupKey(name: $0.name, author: $0.author) })
     }
 

@@ -127,3 +127,12 @@ final class AppEnvironment: ObservableObject {
         }
     }
 }
+
+extension AppEnvironment {
+    /// Keeps the shelf's 本地 entries matching the local books (see `LocalShelfSync`) -- call after
+    /// importing or deleting local books. Reads the whole local library, so not on every refresh.
+    func syncLocalShelf() async {
+        let local = (try? await localBookStore.all()) ?? []
+        _ = try? await shelfStore.syncLocalBooks(local)
+    }
+}

@@ -23,6 +23,16 @@ final class BookmarkStoreTests: XCTestCase {
         XCTAssertEqual(all.map(\.bookTitle), ["My Novel"])
     }
 
+    func testRemoveAllForOneBookKeepsOtherBooks() async throws {
+        let store = BookmarkStore(fileURL: tempFileURL())
+        try await store.add(sampleBookmark(bookIdentifier: "book-1", chapterIndex: 0))
+        try await store.add(sampleBookmark(bookIdentifier: "book-1", chapterIndex: 3))
+        try await store.add(sampleBookmark(bookIdentifier: "book-2"))
+        try await store.removeAll(bookIdentifier: "book-1")
+        let remaining = try await store.all()
+        XCTAssertEqual(remaining.map(\.bookIdentifier), ["book-2"])
+    }
+
     func testBookmarksFiltersToOneBook() async throws {
         let store = BookmarkStore(fileURL: tempFileURL())
         try await store.add(sampleBookmark(bookIdentifier: "book-1"))

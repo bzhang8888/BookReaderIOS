@@ -68,6 +68,7 @@ struct ShelfView: View {
     @AppStorage(ShelfDisplaySettings.layoutKey) private var layoutRaw = ShelfLayout.list.rawValue
     private var layout: ShelfLayout { ShelfLayout(stored: layoutRaw) }
     private static var didAutoCheckThisLaunch = false
+    private static var didSyncLocalThisLaunch = false
     /// CI's screenshot runs pass one of these launch arguments; a real launch never does.
     private static var isUITesting: Bool {
         UserDefaults.standard.object(forKey: "selectedTabIndex") != nil
@@ -143,6 +144,12 @@ struct ShelfView: View {
             .navigationTitle("书架")
             .toolbar { toolbarContent }
             .task {
+                // Local books are shelf entries too (「本地」); bring them in once per launch (and
+                // after imports, see `AppEnvironment.syncLocalShelf`).
+                if !Self.didSyncLocalThisLaunch {
+                    Self.didSyncLocalThisLaunch = true
+                    await env.syncLocalShelf()
+                }
                 await reload()
                 // Legado's 自动刷新: one check per app launch, quietly -- only a note when
                 // something actually updated. Never during CI screenshot runs.
@@ -284,7 +291,9 @@ struct ShelfView: View {
                 }
                 Button("取消", role: .cancel) { deleteTarget = nil }
             } message: {
-                Text("删除后无法恢复，阅读进度和分组也会一起丢失。")
+                Text(deleteTarget?.isLocal == true
+                    ? "这是本地书，书的文件会一起删除，无法恢复。"
+                    : "删除后无法恢复，阅读进度和分组也会一起丢失。")
             }
             .alert("提示", isPresented: Binding(
                 get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } }
@@ -450,10 +459,12 @@ struct ShelfView: View {
                 } label: {
                     pinLabel(for: book)
                 }
-                Button {
-                    changeSourceTarget = book
-                } label: {
-                    Label("换源", systemImage: "arrow.triangle.2.circlepath")
+                if !book.isLocal {
+                    Button {
+                        changeSourceTarget = book
+                    } label: {
+                        Label("换源", systemImage: "arrow.triangle.2.circlepath")
+                    }
                 }
             }
         }
@@ -759,12 +770,14 @@ struct ShelfView: View {
                 .buttonStyle(.plain)
             }
             .swipeActions(edge: .leading) {
-                Button {
-                    changeSourceTarget = book
-                } label: {
-                    Label("换源", systemImage: "arrow.triangle.2.circlepath")
+                if !book.isLocal {
+                    Button {
+                        changeSourceTarget = book
+                    } label: {
+                        Label("换源", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .tint(.orange)
                 }
-                .tint(.orange)
                 Button {
                     Task { await togglePinned(book) }
                 } label: {
@@ -860,7 +873,7 @@ struct ShelfView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                if let sourceName = sourceNames[book.bookSourceUrl], !sourceName.isEmpty {
+                if let sourceName = book.isLocal ? "本地" : sourceNames[book.bookSourceUrl], !sourceName.isEmpty {
                     Text(sourceName)
                         .font(.caption2)
                         .padding(.horizontal, 8)
@@ -1045,6 +1058,9 @@ struct ShelfView: View {
             return
         }
         try? await env.shelfStore.updateProgress(bookUrl: book.bookUrl, chapterIndex: total - 1, chapterTitle: lastTitle, characterOffset: 0)
+        if let id = book.localBookId {
+            try? await env.localBookStore.updateProgress(id: id, chapterIndex: total - 1, characterOffset: 0)
+        }
         await reload()
     }
 
@@ -1185,10 +1201,20 @@ struct ShelfView: View {
 
     private func delete(_ toDelete: [ShelfBook]) {
         Task {
-            for book in toDelete {
-                try? await env.shelfStore.remove(bookUrl: book.bookUrl)
-            }
+            await removeFromShelf(toDelete)
             await reload()
+        }
+    }
+
+    /// Removes shelf entries; a 本地 entry takes its local book with it (otherwise the next sync
+    /// would just put it back).
+    private func removeFromShelf(_ toDelete: [ShelfBook]) async {
+        for book in toDelete {
+            try? await env.shelfStore.remove(bookUrl: book.bookUrl)
+            if let id = book.localBookId {
+                try? await env.localBookStore.remove(id: id)
+                try? await env.bookmarkStore.removeAll(bookIdentifier: id)
+            }
         }
     }
 
@@ -1211,9 +1237,7 @@ struct ShelfView: View {
     private func batchDelete() {
         let toDelete = books.filter { selectedBookUrls.contains($0.bookUrl) }
         Task {
-            for book in toDelete {
-                try? await env.shelfStore.remove(bookUrl: book.bookUrl)
-            }
+            await removeFromShelf(toDelete)
             exitSelection()
             await reload()
         }
@@ -1241,6 +1265,13 @@ struct ShelfView: View {
     }
 
     private func exportedFileURL(for book: ShelfBook) async -> URL? {
+        if let id = book.localBookId {
+            guard let local = (try? await env.localBookStore.all())?.first(where: { $0.id == id }) else { return nil }
+            let combined = TxtExporter.combine(bookTitle: local.title, chapters: local.chapters.map { (title: $0.title, text: $0.text) })
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(TxtExporter.sanitizedFileName(local.title)).txt")
+            guard (try? combined.write(to: url, atomically: true, encoding: .utf8)) != nil else { return nil }
+            return url
+        }
         let sources = (try? await env.bookSourceStore.all()) ?? []
         guard let source = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else { return nil }
         guard let chapters = try? await TocService.fetchChapterList(source: source, tocURL: book.tocUrl, httpClient: env.httpClient),
@@ -1318,7 +1349,8 @@ struct ShelfView: View {
     /// name+author match on `target` and leaves anything less certain alone; the user can still fix
     /// those one at a time afterward.
     private func batchChangeSource(to target: BookSource) async {
-        let targets = books.filter { selectedBookUrls.contains($0.bookUrl) }
+        // 本地 books have no source to change.
+        let targets = books.filter { selectedBookUrls.contains($0.bookUrl) && !$0.isLocal }
         guard !targets.isEmpty else { return }
         isBatchChangingSource = true
         var succeeded = 0
@@ -1365,10 +1397,14 @@ struct ShelfBookResumeView: View {
     @State private var source: BookSource?
     @State private var chapters: [BookChapter] = []
     @State private var errorMessage: String?
+    /// A 本地 shelf entry's book (opened in the local reader instead).
+    @State private var localBook: LocalBook?
 
     var body: some View {
         Group {
-            if let source, !chapters.isEmpty {
+            if let localBook {
+                LocalReaderView(book: localBook)
+            } else if let source, !chapters.isEmpty {
                 BookOpenerView(
                     source: source, bookUrl: book.bookUrl, tocUrl: book.tocUrl, chapters: chapters,
                     currentIndex: resumeIndex, bookTitle: book.name, bookAuthor: book.author,
@@ -1393,6 +1429,14 @@ struct ShelfBookResumeView: View {
     }
 
     private func load() async {
+        if let id = book.localBookId {
+            if let found = (try? await env.localBookStore.all())?.first(where: { $0.id == id }) {
+                localBook = found
+            } else {
+                errorMessage = "这本本地书已经被删除了"
+            }
+            return
+        }
         let sources = (try? await env.bookSourceStore.all()) ?? []
         guard let match = sources.first(where: { $0.bookSourceUrl == book.bookSourceUrl }) else {
             errorMessage = "找不到这本书对应的书源，可能已被删除"
@@ -1424,6 +1468,15 @@ struct ShelfBookDetailView: View {
     @State private var errorMessage: String?
 
     var body: some View {
+        if book.isLocal {
+            LocalShelfBookInfoView(book: book)
+        } else {
+            onlineBody
+        }
+    }
+
+    @ViewBuilder
+    private var onlineBody: some View {
         Group {
             if let source {
                 BookDetailView(source: source, shelfBook: book)
@@ -1443,5 +1496,38 @@ struct ShelfBookDetailView: View {
         } else {
             errorMessage = "找不到这本书对应的书源，可能已被删除"
         }
+    }
+}
+
+/// 详情 for a 本地 shelf entry: what's known about the file, and a way in.
+struct LocalShelfBookInfoView: View {
+    let book: ShelfBook
+
+    var body: some View {
+        List {
+            Section {
+                LabeledContent("书名", value: book.customName ?? book.name)
+                if let author = book.customAuthor ?? book.author, !author.isEmpty {
+                    LabeledContent("作者", value: author)
+                }
+                LabeledContent("来源", value: "本地导入")
+                if let count = book.totalChapterCount {
+                    LabeledContent("章节", value: "\(count) 章")
+                }
+                if let last = book.lastReadChapterTitle {
+                    LabeledContent("上次读到", value: last)
+                }
+                LabeledContent("加入时间", value: book.addedAt.formatted(date: .abbreviated, time: .omitted))
+            }
+            Section {
+                NavigationLink {
+                    ShelfBookResumeView(book: book)
+                } label: {
+                    Label(book.lastReadChapterIndex == nil ? "开始阅读" : "继续阅读", systemImage: "book")
+                }
+            }
+        }
+        .navigationTitle(book.customName ?? book.name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

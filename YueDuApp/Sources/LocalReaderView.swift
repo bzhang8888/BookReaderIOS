@@ -762,6 +762,9 @@ struct LocalReaderView: View {
             ReplaceRuleApplier.displayTitles(replaceRules, titles: titles, bookName: bookName, sourceUrl: "")
         }.value
         try? await env.localBookStore.updateProgress(id: book.id, chapterIndex: currentIndex)
+        try? await env.shelfStore.updateProgress(
+            bookUrl: ShelfBook.localBookUrl(id: book.id), chapterIndex: currentIndex, chapterTitle: chapter.title, characterOffset: 0
+        )
         isCurrentChapterBookmarked = (try? await env.bookmarkStore.isBookmarked(
             bookIdentifier: book.id, chapterIndex: currentIndex
         )) ?? false
@@ -792,6 +795,9 @@ struct LocalReaderView: View {
         let offset = characterOffset(forParagraphIndex: currentTopParagraphIndex)
         Task {
             try? await env.localBookStore.updateProgress(id: book.id, chapterIndex: currentIndex, characterOffset: offset)
+            try? await env.shelfStore.updateProgress(
+                bookUrl: ShelfBook.localBookUrl(id: book.id), chapterIndex: currentIndex, chapterTitle: chapter.title, characterOffset: offset
+            )
         }
     }
 

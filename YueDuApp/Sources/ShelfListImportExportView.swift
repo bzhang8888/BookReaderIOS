@@ -94,7 +94,8 @@ struct ShelfListImportExportView: View {
     private func exportShelf() async {
         isExporting = true
         defer { isExporting = false }
-        let books = (try? await env.shelfStore.all()) ?? []
+        // A 书单 is for finding the same books elsewhere -- local files can't be found that way.
+        let books = ((try? await env.shelfStore.all()) ?? []).filter { !$0.isLocal }
         guard !books.isEmpty else { return }
         let entries = books.map { ShelfListEntry(name: $0.name, author: $0.author, intro: $0.intro) }
         let json = ShelfListFormat.encode(entries)
