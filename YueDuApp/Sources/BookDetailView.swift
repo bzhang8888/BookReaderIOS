@@ -80,6 +80,8 @@ struct BookDetailView: View {
     // A separate alert (not the full-screen `errorMessage`, which would replace the still-valid,
     // already-loaded book info with an error screen) reports this without discarding what's on screen.
     @State private var switchSourceErrorMessage: String?
+    @State private var detailScrollProxy: ScrollViewProxy?
+    @State private var isChapterListReversed = false
 
     init(
         source: BookSource, bookUrl: String, fallbackName: String, fallbackAuthor: String? = nil,
@@ -144,13 +146,16 @@ struct BookDetailView: View {
     var body: some View {
         ZStack(alignment: .top) {
             backdrop
-            ScrollView {
-                VStack(spacing: 0) {
-                    // Reserves room for the backdrop + floating cover card to show through above
-                    // the panel, matching Legado's "cover peeking out above the sheet" look.
-                    Color.clear.frame(height: 190)
-                    contentPanel
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        // Reserves room for the backdrop + floating cover card to show through above
+                        // the panel, matching Legado's "cover peeking out above the sheet" look.
+                        Color.clear.frame(height: 190)
+                        contentPanel
+                    }
                 }
+                .onAppear { detailScrollProxy = proxy }
             }
             coverCard
         }
@@ -347,6 +352,9 @@ struct BookDetailView: View {
                         .onTapGesture { searchKeyword = kind }
                 }
 
+                statsRow
+                quickActionsRow
+
                 VStack(alignment: .leading, spacing: 10) {
                     if let author, !author.isEmpty {
                         infoRow(icon: "person.fill", text: author)
@@ -362,9 +370,6 @@ struct BookDetailView: View {
                         Spacer()
                         Button("换源") { isShowingChangeSource = true }
                             .buttonStyle(.pillAction)
-                    }
-                    if let wordCount = bookInfo?.wordCount, !wordCount.isEmpty {
-                        infoRow(icon: "textformat.123", text: "字数: \(wordCount)")
                     }
                     if isInShelf {
                         infoRow(icon: "folder", text: "分组: \(shelfGroups.isEmpty ? "未分组" : shelfGroups.joined(separator: "、"))") {
@@ -416,6 +421,11 @@ struct BookDetailView: View {
                     Divider()
                     Text(intro).font(.body)
                 }
+
+                if !previewChapters.isEmpty {
+                    Divider()
+                    chapterListSection
+                }
             }
         }
         .padding()
@@ -424,6 +434,190 @@ struct BookDetailView: View {
             UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 24)
                 .fill(.background)
         )
+    }
+
+    // MARK: - Reference-app detail layout pieces
+
+    /// 字数 / 来源 / 类型 in three columns, like the reference detail page. 来源 opens the source,
+    /// 类型 searches that category.
+    private var statsRow: some View {
+        let kindTag = bookInfo?.kind?
+            .split(whereSeparator: { ",，/ ".contains($0) })
+            .map(String.init)
+            .first { !$0.isEmpty }
+        return HStack(spacing: 0) {
+            statColumn(title: "字数", value: bookInfo?.wordCount.flatMap { $0.isEmpty ? nil : $0 } ?? "未知")
+            Divider().frame(height: 32)
+            statColumn(title: "来源", value: source.bookSourceName, isLink: true) { isShowingSourceEdit = true }
+            Divider().frame(height: 32)
+            statColumn(title: "类型", value: kindTag ?? "小说", isLink: kindTag != nil) {
+                if let kindTag { searchKeyword = kindTag }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func statColumn(title: String, value: String, isLink: Bool = false, action: (() -> Void)? = nil) -> some View {
+        Button {
+            action?()
+        } label: {
+            VStack(spacing: 4) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 2) {
+                    Text(value).font(.subheadline.weight(.medium)).lineLimit(1)
+                    if isLink { Image(systemName: "chevron.right").font(.caption2) }
+                }
+                .foregroundStyle(.primary)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+    }
+
+    /// 搜作者 / 换源 / 缓存 / 导出文件 -- the reference detail page's row of pill buttons.
+    private var quickActionsRow: some View {
+        HStack(spacing: 10) {
+            quickAction("搜作者", icon: "magnifyingglass") {
+                if let author, !author.isEmpty { searchKeyword = author }
+            }
+            .disabled((author ?? "").isEmpty)
+            quickAction("换源", icon: "arrow.triangle.2.circlepath") { isShowingChangeSource = true }
+            quickAction(isDownloading ? "缓存中" : "缓存", icon: "icloud.and.arrow.down") {
+                if !isDownloading { startDownload() }
+            }
+            .disabled(previewChapters.isEmpty || (downloadedCount >= previewChapters.count && !previewChapters.isEmpty))
+            Menu {
+                if downloadedCount > 0 {
+                    Button {
+                        Task { await exportTxt() }
+                    } label: {
+                        Label("导出 TXT（已缓存 \(downloadedCount) 章）", systemImage: "doc.plaintext")
+                    }
+                    Button {
+                        Task { await exportEpub() }
+                    } label: {
+                        Label("导出 EPUB（已缓存 \(downloadedCount) 章）", systemImage: "book.closed")
+                    }
+                } else {
+                    Text("还没有缓存章节，导出前要先缓存")
+                }
+                if downloadedCount < previewChapters.count {
+                    Button {
+                        startDownload()
+                    } label: {
+                        Label("缓存全本", systemImage: "icloud.and.arrow.down")
+                    }
+                }
+            } label: {
+                quickActionLabel("导出文件", icon: "square.and.arrow.down")
+            }
+            .disabled(previewChapters.isEmpty)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func quickAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            quickActionLabel(title, icon: icon)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func quickActionLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.caption)
+            Text(title).font(.caption).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color.secondary.opacity(0.12), in: Capsule())
+        .foregroundStyle(.primary)
+    }
+
+    /// The whole chapter list right on the detail page (the reference shows it under the intro),
+    /// with 回到顶部 / 跳到上次读到 / 到底部 / 倒序 / 删除缓存 and the latest chapter.
+    private var chapterListSection: some View {
+        let positions: [Int] = isChapterListReversed
+            ? Array(previewChapters.indices.reversed()) : Array(previewChapters.indices)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 14) {
+                Text("共\(previewChapters.count)章").font(.subheadline.weight(.semibold))
+                chapterToolButton("arrow.up.to.line", label: "第一章") {
+                    detailScrollProxy?.scrollTo(chapterRowID(positions.first ?? 0), anchor: .top)
+                }
+                chapterToolButton("location", label: "上次读到") {
+                    let target = min(max(shelfLastReadChapterIndex ?? 0, 0), previewChapters.count - 1)
+                    detailScrollProxy?.scrollTo(chapterRowID(target), anchor: .center)
+                }
+                chapterToolButton("arrow.down.to.line", label: "最后一章") {
+                    detailScrollProxy?.scrollTo(chapterRowID(positions.last ?? 0), anchor: .bottom)
+                }
+                chapterToolButton("arrow.up.arrow.down", label: isChapterListReversed ? "正序" : "倒序") {
+                    isChapterListReversed.toggle()
+                }
+                if downloadedCount > 0 {
+                    chapterToolButton("trash", label: "删除缓存") {
+                        Task { await deleteCache() }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6)
+            if let latest = bookInfo?.lastChapter ?? previewChapters.last?.title {
+                Text("最新：\(latest)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.bottom, 6)
+            }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(positions, id: \.self) { position in
+                    chapterRow(position)
+                }
+            }
+        }
+    }
+
+    private func chapterRowID(_ position: Int) -> String { "chapter-\(position)" }
+
+    private func chapterToolButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation { action() }
+        } label: {
+            Image(systemName: icon).font(.subheadline)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func chapterRow(_ position: Int) -> some View {
+        let chapter = previewChapters[position]
+        let lastRead = shelfLastReadChapterIndex ?? -1
+        return NavigationLink {
+            BookOpenerView(
+                source: source, bookUrl: bookUrl, tocUrl: bookInfo?.tocUrl ?? "", chapters: previewChapters,
+                currentIndex: position, bookTitle: name, bookAuthor: author
+            )
+        } label: {
+            HStack {
+                Text(chapter.title)
+                    .font(.subheadline)
+                    .foregroundStyle(position == lastRead ? Color.accentColor : (position < lastRead ? Color.secondary : Color.primary))
+                    .fontWeight(position == lastRead ? .semibold : .regular)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                if chapter.isVip && !chapter.isPay {
+                    Image(systemName: "lock.fill").font(.caption).foregroundStyle(.orange)
+                }
+            }
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .id(chapterRowID(position))
     }
 
     private func infoRow(icon: String, text: String) -> some View {
@@ -494,6 +688,21 @@ struct BookDetailView: View {
                 Text("阅读进度和分组都会一起丢失，无法恢复。")
             }
 
+            if !previewChapters.isEmpty {
+                NavigationLink {
+                    BookOpenerView(
+                        source: source, bookUrl: bookUrl, tocUrl: bookInfo?.tocUrl ?? "", chapters: previewChapters,
+                        currentIndex: min(max(shelfLastReadChapterIndex ?? 0, 0), previewChapters.count - 1),
+                        bookTitle: name, bookAuthor: author, startsReadAloud: true
+                    )
+                } label: {
+                    Text("听书").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.pink)
+                .padding(.horizontal, 8)
+            }
+
             if let bookInfo {
                 NavigationLink {
                     // Real usage bug, now fixed: this used to hardcode `resumeChapterIndex: 0`
@@ -511,7 +720,7 @@ struct BookDetailView: View {
                         currentChapterIndex: shelfLastReadChapterIndex
                     )
                 } label: {
-                    Text("阅读").frame(maxWidth: .infinity)
+                    Text("立即阅读").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
             }

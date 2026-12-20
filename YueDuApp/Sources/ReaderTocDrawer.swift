@@ -147,6 +147,9 @@ struct ReaderTocDrawerView: View {
         return chapters[position].title
     }
 
+    @State private var tocKeyword = ""
+    @State private var isTocReversed = false
+
     private var volumeFlags: [Bool] { chapters.map(\.isVolume) }
 
     private var currentVolumePosition: Int? {
@@ -206,9 +209,54 @@ struct ReaderTocDrawerView: View {
         }
     }
 
+    /// Positions shown in the 目录 tab: volume folding as before, narrowed by the keyword box and
+    /// flipped by 倒序 -- the reference drawer's 「共N章 倒序」 header and 「请输入关键字」 field.
+    private var tocPositions: [Int] {
+        let key = tocKeyword.trimmingCharacters(in: .whitespaces)
+        var positions: [Int]
+        if key.isEmpty {
+            positions = TocVolumeGrouping.visiblePositions(isVolume: volumeFlags, collapsed: collapsedVolumes)
+        } else {
+            positions = chapters.indices.filter { !chapters[$0].isVolume && displayTitle(at: $0).localizedCaseInsensitiveContains(key) }
+        }
+        if isTocReversed { positions.reverse() }
+        return positions
+    }
+
     private var tocList: some View {
         ScrollViewReader { proxy in
-            List(TocVolumeGrouping.visiblePositions(isVolume: volumeFlags, collapsed: collapsedVolumes), id: \.self) { position in
+            VStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    HStack {
+                        Text("共\(chapters.filter { !$0.isVolume }.count)章")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(isTocReversed ? "正序" : "倒序") { isTocReversed.toggle() }
+                            .font(.caption)
+                    }
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                        TextField("请输入关键字", text: $tocKeyword)
+                            .font(.subheadline)
+                            .autocorrectionDisabled()
+                        if !tocKeyword.isEmpty {
+                            Button {
+                                tocKeyword = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.secondary.opacity(0.12), in: Capsule())
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 6)
+
+            List(tocPositions, id: \.self) { position in
                 let item = chapters[position]
                 // A volume header never opens as a chapter (Legado doesn't allow it either); tapping
                 // it folds/unfolds the chapters under it, and the volume holding the current chapter
@@ -276,7 +324,35 @@ struct ReaderTocDrawerView: View {
             }
             .listStyle(.plain)
             .onAppear { proxy.scrollTo(currentIndex, anchor: .center) }
+
+                // 回到顶部 / 定位到当前章节 / 到底部, as in the reference drawer's bottom row.
+                HStack {
+                    tocJumpButton("arrow.up.to.line", label: "顶部") {
+                        if let first = tocPositions.first { proxy.scrollTo(chapters[first].id, anchor: .top) }
+                    }
+                    tocJumpButton("scope", label: "当前章节") {
+                        proxy.scrollTo(currentIndex, anchor: .center)
+                    }
+                    tocJumpButton("arrow.down.to.line", label: "底部") {
+                        if let last = tocPositions.last { proxy.scrollTo(chapters[last].id, anchor: .bottom) }
+                    }
+                }
+                .padding(.vertical, 6)
+            }
         }
+    }
+
+    private func tocJumpButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation { action() }
+        } label: {
+            Image(systemName: icon)
+                .font(.body)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     /// Matches the reference screenshot's three-way distinction: chapters before wherever you

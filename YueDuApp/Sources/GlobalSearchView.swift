@@ -932,7 +932,7 @@ private struct FlowChips: View {
 /// built-in flow/wrap layout, so this is the standard `Layout`-protocol implementation (each
 /// subview keeps its own natural size; a subview that would overflow the available width starts a
 /// new row instead).
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

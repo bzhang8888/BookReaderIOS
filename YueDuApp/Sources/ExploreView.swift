@@ -15,6 +15,7 @@ struct ExploreView: View {
     @State private var selectedSource: BookSource?
     @State private var kinds: [ExploreKind] = []
     @State private var selectedKind: ExploreKind?
+    @State private var isKindsExpanded = false
     @State private var results: [SearchResult] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -137,34 +138,66 @@ struct ExploreView: View {
         }
     }
 
+    /// One row of categories you can swipe through, or -- with the ⌄ button at its end, like the
+    /// reference app's explore page -- all of them at once, wrapped onto as many lines as needed.
     @ViewBuilder
     private var categoryChipsRow: some View {
         if !kinds.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(kinds, id: \.url) { kind in
-                        Button {
-                            Task { await selectKind(kind) }
-                        } label: {
-                            Text(kind.name)
-                                .font(.caption)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(
-                                    kind.url == selectedKind?.url
-                                        ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(kind.url == selectedKind?.url ? Color.accentColor : Color.primary)
+            HStack(alignment: .top, spacing: 0) {
+                if isKindsExpanded {
+                    FlowLayout(spacing: 8) {
+                        ForEach(kinds, id: \.url) { kind in kindChip(kind) }
+                    }
+                    .padding(.leading)
+                    .padding(.vertical, 8)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(kinds, id: \.url) { kind in kindChip(kind).id(kind.url) }
+                            }
+                            .padding(.horizontal)
+                            .padding(.vertical, 8)
                         }
-                        .buttonStyle(.plain)
+                        .onAppear {
+                            if let url = selectedKind?.url { proxy.scrollTo(url, anchor: .center) }
+                        }
                     }
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
+                if kinds.count > 4 {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { isKindsExpanded.toggle() }
+                    } label: {
+                        Image(systemName: isKindsExpanded ? "chevron.up" : "chevron.down")
+                            .font(.subheadline)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isKindsExpanded ? "收起分类" : "展开全部分类")
+                }
             }
             Divider()
         }
+    }
+
+    private func kindChip(_ kind: ExploreKind) -> some View {
+        Button {
+            isKindsExpanded = false
+            Task { await selectKind(kind) }
+        } label: {
+            Text(kind.name)
+                .font(.caption)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    kind.url == selectedKind?.url
+                        ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.1),
+                    in: Capsule()
+                )
+                .foregroundStyle(kind.url == selectedKind?.url ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
     }
 
     private var resultsList: some View {
