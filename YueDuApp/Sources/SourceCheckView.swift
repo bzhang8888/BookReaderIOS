@@ -19,16 +19,61 @@ struct SourceCheckView: View {
     @State private var completedCount = 0
     @State private var checkTask: Task<Void, Never>?
     @State private var recheckingUrls: Set<String> = []
+    @State private var resultFilter: ResultFilter = .all
+    @State private var isConfirmingTrashFailed = false
+    @State private var actionMessage: String?
+
+    enum ResultFilter: String, CaseIterable, Identifiable {
+        case all = "全部", failed = "失败", verify = "需验证", passed = "通过"
+        var id: String { rawValue }
+    }
+
+    private var summary: SourceCheckSummary { SourceCheckSummary(outcomes) }
+
+    private var filteredOutcomes: [SourceValidationOutcome] {
+        let summary = summary
+        switch resultFilter {
+        case .all: return outcomes
+        case .failed: return outcomes.filter { summary.failed.contains($0.source.bookSourceUrl) }
+        case .verify: return outcomes.filter { summary.needsVerification.contains($0.source.bookSourceUrl) }
+        case .passed: return outcomes.filter(\.isFullyPassing)
+        }
+    }
+
+    private func count(_ filter: ResultFilter) -> Int {
+        switch filter {
+        case .all: return outcomes.count
+        case .failed: return summary.failed.count
+        case .verify: return summary.needsVerification.count
+        case .passed: return summary.passed.count
+        }
+    }
 
     var body: some View {
         List {
             controlsSection
+            if !outcomes.isEmpty && !isChecking && !summary.failed.isEmpty {
+                failureActionsSection
+            }
             if !outcomes.isEmpty {
                 resultsSection
             }
         }
         .navigationTitle("书源检测")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "把检测失败的 \(summary.failed.count) 个书源移到回收站？", isPresented: $isConfirmingTrashFailed, titleVisibility: .visible
+        ) {
+            Button("移到回收站", role: .destructive) { Task { await trashFailed() } }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("可以在书源库「…」→「回收站」里恢复。需要人机验证的不会被移走。")
+        }
+        .alert("书源检测", isPresented: Binding(get: { actionMessage != nil }, set: { if !$0 { actionMessage = nil } })) {
+            Button("好") { actionMessage = nil }
+        } message: {
+            Text(actionMessage ?? "")
+        }
     }
 
     // Broken out of `body` (rather than inlined) because the combined expression -- controls +
@@ -64,13 +109,63 @@ struct SourceCheckView: View {
         }
     }
 
+    /// 一键处理检测失败的书源 -- the batch clean-up Legado offers after a check. Sources stopped
+    /// by 人机验证 are left out (they usually work once verified).
     @ViewBuilder
-    private var resultsSection: some View {
-        Section("结果（\(passCount) 完全通过 / \(outcomes.count) 已测）") {
-            ForEach(outcomes, id: \.source.bookSourceUrl) { outcome in
-                resultRow(outcome)
+    private var failureActionsSection: some View {
+        let failed = Set(summary.failed)
+        Section {
+            Button("禁用全部失败的（\(failed.count) 个）", systemImage: "nosign") {
+                Task {
+                    try? await env.bookSourceStore.setEnabled(failed, enabled: false)
+                    actionMessage = "已禁用 \(failed.count) 个检测失败的书源，它们不会再参与搜索。"
+                }
+            }
+            Button("加入「\(SourceCheckSummary.failedGroup)」分组", systemImage: "folder.badge.plus") {
+                Task {
+                    try? await env.bookSourceStore.addGroup(SourceCheckSummary.failedGroup, to: failed)
+                    try? await env.bookSourceGroupStore.add(SourceCheckSummary.failedGroup)
+                    actionMessage = "已把 \(failed.count) 个书源放进「\(SourceCheckSummary.failedGroup)」分组，在书源库里可以按这个分组筛选。"
+                }
+            }
+            Button("移到回收站", systemImage: "trash", role: .destructive) {
+                isConfirmingTrashFailed = true
+            }
+        } header: {
+            Text("处理检测失败的书源")
+        } footer: {
+            if !summary.needsVerification.isEmpty {
+                Text("另有 \(summary.needsVerification.count) 个需要人机验证，不算在内——点它们的「去验证」后会重测。")
             }
         }
+    }
+
+    @ViewBuilder
+    private var resultsSection: some View {
+        Section {
+            Picker("筛选", selection: $resultFilter) {
+                ForEach(ResultFilter.allCases) { filter in
+                    Text("\(filter.rawValue) \(count(filter))").tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            ForEach(filteredOutcomes, id: \.source.bookSourceUrl) { outcome in
+                resultRow(outcome)
+            }
+        } header: {
+            Text("结果（\(passCount) 完全通过 / \(outcomes.count) 已测）")
+        }
+    }
+
+    private func trashFailed() async {
+        let failed = Set(summary.failed)
+        let doomed = outcomes.map(\.source).filter { failed.contains($0.bookSourceUrl) }
+        for source in doomed {
+            try? await env.bookSourceTrashStore.add(source)
+        }
+        try? await env.bookSourceStore.remove(failed)
+        outcomes.removeAll { failed.contains($0.source.bookSourceUrl) }
+        actionMessage = "已把 \(doomed.count) 个书源移到回收站。"
     }
 
     @ViewBuilder
@@ -149,7 +244,7 @@ struct SourceCheckView: View {
     /// comment the user (or the source file itself) wrote by hand -- see the `hadOwnComment` guard.
     private func writeBack(_ outcome: SourceValidationOutcome) async {
         var updated = outcome.source
-        let failureAnnotationPrefix = "// 校验失败: "
+        let failureAnnotationPrefix = SourceCheckSummary.failureCommentPrefix
         let hadOwnComment = !(updated.bookSourceComment?.hasPrefix(failureAnnotationPrefix) ?? true)
         if outcome.isFullyPassing {
             updated.respondTime = outcome.elapsedMilliseconds

@@ -4,6 +4,7 @@ import BookSourceModel
 import RuleEngine
 import Persistence
 import NetworkClient
+import WebBookOrchestrator
 
 struct SourceLibraryView: View {
     @EnvironmentObject private var env: AppEnvironment
@@ -47,6 +48,8 @@ struct SourceLibraryView: View {
     @State private var exportItems: [Any] = []
     @State private var isShowingExport = false
     @State private var batchMessage: String?
+    /// 只看检测失败的 -- sources a 书源检测 marked as failed (see `SourceCheckSummary`).
+    @State private var showOnlyFailed = false
 
     private var selectedSources: [BookSource] {
         displayedSources.filter { selectedUrls.contains($0.bookSourceUrl) }
@@ -74,6 +77,7 @@ struct SourceLibraryView: View {
     private var displayedSources: [BookSource] {
         var result = sources
         if let groupFilter { result = result.filter { $0.bookSourceGroup == groupFilter } }
+        if showOnlyFailed { result = result.filter(SourceCheckSummary.isMarkedFailed) }
         let trimmedKeyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedKeyword.isEmpty {
             result = result.filter {
@@ -511,6 +515,7 @@ struct SourceLibraryView: View {
         Button("从网址导入") { isShowingURLImport = true }
         Button("订阅列表") { isShowingSubscriptions = true }
         Button("回收站") { isShowingTrash = true }
+        Toggle("只看检测失败的（\(sources.filter(SourceCheckSummary.isMarkedFailed).count)）", isOn: $showOnlyFailed)
         Button("全部启用") { setAllEnabled(true) }.disabled(sources.isEmpty)
         Button("全部停用") { setAllEnabled(false) }.disabled(sources.isEmpty)
         NavigationLink {
