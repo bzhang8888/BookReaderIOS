@@ -36,7 +36,11 @@ targets:
         # Without this, iPhone ProMotion screens cap CADisplayLink (the reader's fling driver) and
         # SwiftUI animations at 60 Hz; with it they can run at up to 120 Hz.
         CADisableMinimumFrameDurationOnPhone: true
-        CFBundleDisplayName: 拾光
+        # 稳定版「拾光」/ 测试版「拾光 Beta」: CI overrides APP_DISPLAY_NAME, the bundle id and
+        # UPDATE_SOURCE_URL for the beta branch, so both install side by side in LiveContainer
+        # and each checks its own update source.
+        CFBundleDisplayName: $(APP_DISPLAY_NAME)
+        YueDuUpdateSourceURL: $(UPDATE_SOURCE_URL)
         # xcodegen defaults these two keys to a hardcoded "1.0"/"1" when they're absent from this
         # properties block -- it does NOT automatically wire them to the MARKETING_VERSION/
         # CURRENT_PROJECT_VERSION build settings below just because those settings exist. Writing
@@ -114,6 +118,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bzhang8888.yuedu
         MARKETING_VERSION: "0.1.0"
+        APP_DISPLAY_NAME: 拾光
+        UPDATE_SOURCE_URL: https://github.com/bzhang8888/BookReaderIOS/releases/download/latest/apps.json
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"

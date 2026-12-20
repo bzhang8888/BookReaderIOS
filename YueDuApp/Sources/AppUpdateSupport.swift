@@ -14,13 +14,21 @@ enum AppUpdateService {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
+    /// This build's own source: 稳定版 checks `latest/apps.json`, 测试版 `beta/apps.json` (set at
+    /// build time, see project.yml).
+    static var sourceURL: String {
+        let configured = (Bundle.main.object(forInfoDictionaryKey: "YueDuUpdateSourceURL") as? String ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        return configured.hasPrefix("http") ? configured : AppUpdateCheck.sourceURL
+    }
+
     static var isAutoCheckEnabled: Bool {
         UserDefaults.standard.object(forKey: autoCheckKey) as? Bool ?? true
     }
 
     /// The newer version on offer, or `nil` when this build is already the newest.
     static func check(httpClient: HTTPClient) async throws -> AppUpdateInfo? {
-        let response = try await httpClient.fetch(HTTPRequest(url: AppUpdateCheck.sourceURL, timeout: 20))
+        let response = try await httpClient.fetch(HTTPRequest(url: sourceURL, timeout: 20))
         let data = response.rawBody ?? Data(response.body.utf8)
         let update = try AppUpdateCheck.availableUpdate(
             inSource: data, bundleIdentifier: Bundle.main.bundleIdentifier, currentVersion: currentVersion
