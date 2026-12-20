@@ -64,6 +64,11 @@ struct ReaderView: View {
     /// Set when opened through the shelf's 听书: read-aloud starts as soon as the first chapter
     /// has loaded, from the saved position.
     @State private var pendingAutoReadAloud = false
+    @State private var isShowingChapterWebPage = false
+    @State private var isShowingBookDetail = false
+    @State private var cacheProgressText: String?
+    @State private var cacheTask: Task<Void, Never>?
+    @State private var readerToast: String?
     @State private var isShowingContentSearch = false
     @State private var isShowingAISummary = false
     @State private var isShowingDictLookup = false
@@ -510,25 +515,17 @@ struct ReaderView: View {
                     .allowsHitTesting(false)
             }
         }
-        // Floating quick-access read-aloud button -- matches the reference reading app's own
-        // small circular "听" button, sitting just above the bottom bar rather than making 朗读
-        // compete for one of the 4 primary bottom-row icon slots. Only shown alongside the rest of
-        // the chrome (not in the fully-hidden minimal-footer state) and hidden while already
-        // speaking, since the read-aloud controls row already covers play/pause/stop then.
-        .overlay(alignment: .bottomTrailing) {
-            if isChromeVisible && !isReadAloudSpeaking {
-                Button {
-                    startOrStopReadAloud()
-                } label: {
-                    Image(systemName: "headphones")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .frame(width: 52, height: 52)
-                        .background(Color.accentColor, in: Circle())
-                        .shadow(radius: 3, y: 1)
-                }
-                .padding(.trailing, 16)
-                .padding(.bottom, 8)
+        // Short confirmations (缓存完成 ...). The floating 刷新/换源/缓存/听 row lives in the bottom
+        // chrome now, see `floatingActionsRow`.
+        .overlay(alignment: .top) {
+            if let readerToast {
+                Text(readerToast)
+                    .font(.caption)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(.top, 100)
+                    .transition(.opacity)
             }
         }
         .onReceive(scheduleTimer) { scheduleTick = $0; saveReadingProgress() }
@@ -541,6 +538,13 @@ struct ReaderView: View {
         // .top)` fix above for the same reason on the top bar.
         .overlay(alignment: .bottom) {
             if isChromeVisible {
+                VStack(alignment: .trailing, spacing: 8) {
+                // 刷新 / 换源 / 缓存 pills and the 听 button float just above the menu bar, as in
+                // the reference reader (they used to sit in a separate overlay underneath the bar).
+                if !isReadAloudSpeaking {
+                    floatingActionsRow
+                        .padding(.trailing, 16)
+                }
                 VStack(spacing: 10) {
                     // Toggled by the "亮度" icon below, not shown permanently -- matches the
                     // reference reading app the user pointed at directly (a screenshot of its menu
@@ -683,6 +687,7 @@ struct ReaderView: View {
                 .padding()
                 .frame(maxWidth: .infinity)
                 .background(.bar)
+                }
             } else {
                 // A slim, always-on footer (chapter title/progress) even while the rest of the
                 // chrome is hidden -- confirmed against Legado_Max's real `ReadView`/`PageView`
@@ -737,6 +742,34 @@ struct ReaderView: View {
                         .font(.headline)
                         .lineLimit(1)
                     Spacer()
+                    // The reference reader's top bar: open this chapter's web page in the in-app
+                    // browser (also the way through a site's 人机验证), the book's detail page, and a
+                    // one-tap bookmark.
+                    Button {
+                        isShowingChapterWebPage = true
+                    } label: {
+                        Image(systemName: "link")
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .disabled(chapterWebURL == nil)
+                    .accessibilityLabel("打开网页")
+                    Button {
+                        isShowingBookDetail = true
+                    } label: {
+                        Image(systemName: "info.circle")
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("书籍详情")
+                    Button {
+                        Task { await toggleBookmark() }
+                    } label: {
+                        Image(systemName: isCurrentChapterBookmarked ? "bookmark.fill" : "bookmark")
+                            .frame(width: 40, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(isCurrentChapterBookmarked ? "移除书签" : "加入书签")
                     Menu {
                         Button {
                             isShowingChangeSource = true
@@ -952,6 +985,30 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $isShowingWebSearch) {
             WebSearchPanelView(initialQuery: paragraphMenuText)
+        }
+        .sheet(isPresented: $isShowingChapterWebPage, onDismiss: {
+            // Back from the web page (often after passing a 人机验证): retry the chapter if it
+            // hadn't loaded.
+            if errorMessage != nil || verificationRequest != nil || text.isEmpty { refreshChapter() }
+        }) {
+            NavigationStack {
+                WebBookBrowserView(initialURL: chapterWebURL)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { isShowingChapterWebPage = false }
+                        }
+                    }
+            }
+        }
+        .sheet(isPresented: $isShowingBookDetail) {
+            NavigationStack {
+                BookDetailView(source: source, bookUrl: bookUrl, fallbackName: bookTitle, fallbackAuthor: bookAuthor)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("关闭") { isShowingBookDetail = false }
+                        }
+                    }
+            }
         }
         .sheet(isPresented: $isShowingReplaceRuleSeed) {
             // `rule:` non-nil pre-fills the form with the pressed paragraph's text as the match
@@ -1508,6 +1565,129 @@ struct ReaderView: View {
 
     /// Real usage feedback: tapping 目录 while the 设置 panel was open slid the table of contents
     /// in on top of the still-open settings. Close the menu (and its panels) first, then show it.
+    private var floatingActionsRow: some View {
+        HStack(spacing: 8) {
+            floatingPill("刷新", icon: "arrow.clockwise") { refreshChapter() }
+            floatingPill("换源", icon: "arrow.triangle.2.circlepath") { isShowingChangeSource = true }
+            Menu {
+                Button("缓存后面 50 章") { cacheAhead(count: 50) }
+                Button("缓存后面全部章节") { cacheAhead(count: nil) }
+                Button("缓存全本") { cacheAhead(count: nil, fromStart: true) }
+                if cacheTask != nil && cacheProgressText != nil {
+                    Button("停止缓存", role: .destructive) {
+                        cacheTask?.cancel()
+                        cacheProgressText = nil
+                    }
+                }
+            } label: {
+                floatingPillLabel(cacheProgressText ?? "缓存", icon: "icloud.and.arrow.down")
+            }
+            Button {
+                startOrStopReadAloud()
+            } label: {
+                Image(systemName: "headphones")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Color.accentColor, in: Circle())
+                    .shadow(radius: 3, y: 1)
+            }
+            .accessibilityLabel("听书")
+        }
+    }
+
+    private func floatingPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            floatingPillLabel(title, icon: icon)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func floatingPillLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.caption)
+            Text(title).font(.caption).lineLimit(1).monospacedDigit()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+        .foregroundStyle(.primary)
+    }
+
+    /// The current chapter's own web address (Legado URL options after "," stripped), resolved
+    /// against the book page for relative links.
+    private var chapterWebURL: URL? {
+        let raw = chapter.url.components(separatedBy: ",{").first ?? chapter.url
+        guard !raw.isEmpty, !raw.hasPrefix("javascript:") else { return nil }
+        guard let url = URL(string: raw, relativeTo: URL(string: bookUrl))?.absoluteURL,
+              url.scheme == "http" || url.scheme == "https" else { return nil }
+        return url
+    }
+
+    /// 刷新: throw away this chapter's cached copy and fetch it again.
+    private func refreshChapter() {
+        Task {
+            try? await env.chapterCacheStore.removeChapter(bookUrl: bookUrl, index: chapter.index)
+            justCommittedFromPreview = false
+            await load()
+        }
+    }
+
+    /// 缓存: download chapters ahead (or the whole book) into the offline cache, a few at a time,
+    /// with the count shown on the pill.
+    private func cacheAhead(count: Int?, fromStart: Bool = false) {
+        cacheTask?.cancel()
+        let start = fromStart ? 0 : currentIndex + 1
+        let end = count.map { min(start + $0, chapters.count) } ?? chapters.count
+        guard start < end else {
+            showToast("后面没有章节了")
+            return
+        }
+        let targets = Array(chapters[start..<end])
+        let bookUrl = bookUrl
+        let source = source
+        let httpClient = env.httpClient
+        let cacheStore = env.chapterCacheStore
+        let allChapters = chapters
+        cacheTask = Task {
+            let cached = (try? await cacheStore.downloadedIndices(bookUrl: bookUrl)) ?? []
+            let remaining = targets.filter { !cached.contains($0.index) }
+            var done = targets.count - remaining.count
+            cacheProgressText = "\(done)/\(targets.count)"
+            var offset = 0
+            while offset < remaining.count, !Task.isCancelled {
+                let batch = Array(remaining[offset..<min(offset + 4, remaining.count)])
+                await withTaskGroup(of: Void.self) { group in
+                    for item in batch {
+                        group.addTask {
+                            let position = allChapters.firstIndex { $0.index == item.index }
+                            let next = position.flatMap { allChapters.indices.contains($0 + 1) ? allChapters[$0 + 1].url : nil }
+                            if let content = try? await ContentService.fetchContent(
+                                source: source, chapter: item, httpClient: httpClient, nextChapterUrl: next
+                            ) {
+                                try? await cacheStore.save(bookUrl: bookUrl, index: item.index, content: content)
+                            }
+                        }
+                    }
+                }
+                offset += batch.count
+                done += batch.count
+                cacheProgressText = "\(done)/\(targets.count)"
+            }
+            cacheProgressText = nil
+            if !Task.isCancelled { showToast("已缓存 \(targets.count) 章") }
+        }
+    }
+
+    private func showToast(_ message: String) {
+        withAnimation { readerToast = message }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            withAnimation { if readerToast == message { readerToast = nil } }
+        }
+    }
+
     /// Which paragraph of the current chapter contains this character offset.
     private func paragraphIndex(atCharacterOffset offset: Int) -> Int {
         var running = 0

@@ -30,6 +30,13 @@ public actor ChapterCacheStore {
         Set(try await loadBook(bookUrl).keys)
     }
 
+    /// Drops one chapter -- the reader's 刷新 re-downloads the chapter on screen this way.
+    public func removeChapter(bookUrl: String, index: Int) async throws {
+        var chapters = try await loadBook(bookUrl)
+        guard chapters.removeValue(forKey: index) != nil else { return }
+        try saveBook(bookUrl, chapters)
+    }
+
     public func removeBook(bookUrl: String) async throws {
         try? FileManager.default.removeItem(at: fileURL(for: bookUrl))
     }

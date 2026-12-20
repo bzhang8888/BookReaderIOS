@@ -43,6 +43,19 @@ final class ChapterCacheStoreTests: XCTestCase {
         XCTAssertEqual(indices, [0, 2])
     }
 
+    func testRemoveChapterDropsOnlyThatChapter() async throws {
+        let store = ChapterCacheStore(directory: tempDirectory())
+        let book = "https://example.com/book/1"
+        try await store.save(bookUrl: book, index: 0, content: ChapterContent(text: "a"))
+        try await store.save(bookUrl: book, index: 1, content: ChapterContent(text: "b"))
+        try await store.removeChapter(bookUrl: book, index: 0)
+        try await store.removeChapter(bookUrl: book, index: 9)
+        let remaining = try await store.downloadedIndices(bookUrl: book)
+        XCTAssertEqual(remaining, [1])
+        let gone = try await store.chapter(bookUrl: book, index: 0)
+        XCTAssertNil(gone)
+    }
+
     func testRemoveBookClearsAllItsChapters() async throws {
         let store = ChapterCacheStore(directory: tempDirectory())
         try await store.save(bookUrl: "https://example.com/book/1", index: 0, content: ChapterContent(text: "a"))
