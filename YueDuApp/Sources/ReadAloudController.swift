@@ -33,6 +33,8 @@ final class ReadAloudController: NSObject, ObservableObject {
     private var rate: Float = AVSpeechUtteranceDefaultSpeechRate
     private var bookTitle = ""
     private var chapterTitle = ""
+    /// The utterance being read right now (see `utteranceFinished`).
+    private var currentUtterance: AVSpeechUtterance?
     private var sleepTimerTask: Task<Void, Never>?
 
     override init() {
@@ -56,6 +58,10 @@ final class ReadAloudController: NSObject, ObservableObject {
     }
 
     func stop() {
+        // Forget the utterance first: stopping it makes some voices (the downloaded 增强 / 高级 ones
+        // especially) report it as *finished*, which used to start the next paragraph -- 退出 seemed
+        // to replay, and leaving the book kept it reading until the app was closed.
+        currentUtterance = nil
         synthesizer.stopSpeaking(at: .immediate)
         isSpeaking = false
         isPaused = false
@@ -146,10 +152,18 @@ final class ReadAloudController: NSObject, ObservableObject {
         utterance.voice = SystemVoices.voice(for: defaults.string(forKey: ReaderSettingsKey.readAloudVoiceIdentifier) ?? "")
         let pitch = defaults.object(forKey: ReaderSettingsKey.readAloudPitch) as? Double ?? 1.0
         utterance.pitchMultiplier = Float(ReadAloudVoiceCatalog.clampedPitch(pitch))
+        currentUtterance = utterance
         synthesizer.speak(utterance)
         isSpeaking = true
         isPaused = false
         updateNowPlayingInfo()
+    }
+
+    /// Only the utterance still being read moves things on: one that ended because of 退出, or a
+    /// jump to another paragraph, is ignored however the synthesizer reports it.
+    private func utteranceFinished(_ utterance: AVSpeechUtterance) {
+        guard isSpeaking, let currentUtterance, utterance === currentUtterance else { return }
+        advanceToNextParagraphOrStop()
     }
 
     /// Called both when a real utterance finishes speaking and when a blank line (paragraph
@@ -218,7 +232,7 @@ final class ReadAloudController: NSObject, ObservableObject {
 extension ReadAloudController: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            self.advanceToNextParagraphOrStop()
+            self.utteranceFinished(utterance)
         }
     }
 }

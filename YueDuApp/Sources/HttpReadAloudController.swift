@@ -243,6 +243,8 @@ final class HttpReadAloudController: NSObject, ObservableObject {
 
     @objc nonisolated private func handleDidPlayToEnd() {
         Task { @MainActor in
+            // A paragraph that ended just as 退出 was tapped mustn't start the next one.
+            guard self.isSpeaking else { return }
             self.advanceToNextParagraphOrStop()
         }
     }
