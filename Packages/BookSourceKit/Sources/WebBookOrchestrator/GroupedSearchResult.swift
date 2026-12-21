@@ -32,9 +32,47 @@ public struct GroupedSearchResult: Identifiable, Equatable {
     /// matching key from any name/author pair -- a `ShelfBook` included -- without needing to
     /// construct a throwaway `SearchResult` just to reuse the trimming rule.
     public static func groupKey(name: String, author: String?) -> String {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedAuthor = (author ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(trimmedName)|\(trimmedAuthor)"
+        "\(BookNameFormat.name(name))|\(BookNameFormat.author(author ?? ""))"
+    }
+
+    /// The author this book is known by: the first source that gave one.
+    var knownAuthor: String {
+        entries.lazy.map { BookNameFormat.author($0.author ?? "") }.first { !$0.isEmpty } ?? ""
+    }
+}
+
+/// Legado's `BookHelp.formatBookName` / `formatBookAuthor`, so the same book from different sites
+/// is recognized as one: 「诡秘之主 作者：爱潜水的乌贼」 → 「诡秘之主」, 「作者：爱潜水的乌贼」 →
+/// 「爱潜水的乌贼」, 「某某 著」 → 「某某」. Spaces sites write differently (full-width, non-breaking,
+/// zero-width) count as the same too.
+public enum BookNameFormat {
+    private static let nameRegex = try! NSRegularExpression(pattern: #"\s+作\s*者.*|\s+\S+\s+著"#)
+    private static let authorRegex = try! NSRegularExpression(pattern: #"^\s*作\s*者[:：\s]+|\s+著"#)
+
+    public static func name(_ name: String) -> String {
+        clean(normalizedSpaces(name), removing: nameRegex)
+    }
+
+    public static func author(_ author: String) -> String {
+        clean(normalizedSpaces(author), removing: authorRegex)
+    }
+
+    private static func normalizedSpaces(_ text: String) -> String {
+        var result = ""
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x200B, 0x200C, 0x200D, 0xFEFF: continue
+            case 0x00A0, 0x3000, 0x2002...0x200A: result.append(" ")
+            default: result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
+    }
+
+    private static func clean(_ text: String, removing regex: NSRegularExpression) -> String {
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -81,17 +119,17 @@ public enum SearchResultGrouper {
     /// results stream in from `MultiSourceSearchService`.
     public static func merge(_ newResults: [SearchResult], into existing: [GroupedSearchResult]) -> [GroupedSearchResult] {
         var groups = existing
-        var indexByKey: [String: Int] = [:]
-        for (i, group) in groups.enumerated() {
-            indexByKey[GroupedSearchResult.groupKey(for: group.entries[0])] = i
-        }
-
         for result in newResults {
-            let key = GroupedSearchResult.groupKey(for: result)
-            if let idx = indexByKey[key] {
+            let name = BookNameFormat.name(result.name)
+            let author = BookNameFormat.author(result.author ?? "")
+            let sameName = groups.indices.filter { BookNameFormat.name(groups[$0].entries[0].name) == name }
+            // Same name and author; or one side doesn't say who wrote it (some sites leave the
+            // author out) -- then it's the same-named book already listed.
+            let match = sameName.first { groups[$0].knownAuthor == author }
+                ?? (author.isEmpty ? sameName.first : sameName.first { groups[$0].knownAuthor.isEmpty })
+            if let idx = match {
                 groups[idx].entries.append(result)
             } else {
-                indexByKey[key] = groups.count
                 groups.append(GroupedSearchResult(entries: [result]))
             }
         }

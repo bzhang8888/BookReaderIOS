@@ -50,7 +50,12 @@ public enum ContentService {
         let firstContext = context(for: firstResponse)
 
         var pageTexts = try extractPageText(contentRule: contentRule, content: firstContent, context: firstContext)
-        var visitedPages: Set<String> = [firstResponse.finalURL]
+        // Pages already in the chapter -- by address (the chapter's own URL as well as where it
+        // redirected to) and by text, so a 下一页 that leads back to a page already read doesn't add
+        // its text a second time.
+        var visitedPages: Set<String> = [ContentPageKey.key(chapter.url), ContentPageKey.key(firstResponse.finalURL)]
+        var seenTexts: Set<String> = Set([ContentPageKey.signature(pageTexts)].compactMap { $0 })
+        let nextChapterKey = nextChapterUrl.map(ContentPageKey.key)
 
         let firstNextURLs = try nextURLs(rule: rule, content: firstContent, baseURL: firstResponse.finalURL, context: firstContext)
 
@@ -60,17 +65,31 @@ public enum ContentService {
 
         case 1:
             var nextURL: String? = firstNextURLs[0]
-            while let url = nextURL, !visitedPages.contains(url), url != nextChapterUrl {
-                visitedPages.insert(url)
+            while let url = nextURL {
+                let key = ContentPageKey.key(url)
+                guard !visitedPages.contains(key), key != nextChapterKey else { break }
+                visitedPages.insert(key)
                 let response = try await SourceFetcher.fetch(url, source: source, httpClient: httpClient, webJs: source.ruleContent?.webJs)
+                visitedPages.insert(ContentPageKey.key(response.finalURL))
                 let content = try RuleContent.parse(body: response.body, baseURL: response.finalURL)
                 let pageContext = context(for: response)
-                pageTexts.append(contentsOf: try extractPageText(contentRule: contentRule, content: content, context: pageContext))
+                let texts = try extractPageText(contentRule: contentRule, content: content, context: pageContext)
+                if let signature = ContentPageKey.signature(texts) {
+                    // The same text again means the links went round in a circle: stop here.
+                    guard seenTexts.insert(signature).inserted else { break }
+                }
+                pageTexts.append(contentsOf: texts)
                 nextURL = try nextURLs(rule: rule, content: content, baseURL: response.finalURL, context: pageContext).first
             }
 
         default:
-            let urls = firstNextURLs.filter { !visitedPages.contains($0) && $0 != nextChapterUrl }
+            var urls: [String] = []
+            for url in firstNextURLs {
+                let key = ContentPageKey.key(url)
+                guard !visitedPages.contains(key), key != nextChapterKey else { continue }
+                visitedPages.insert(key)
+                urls.append(url)
+            }
             var pagesByIndex: [Int: [String]] = [:]
             try await withThrowingTaskGroup(of: (Int, [String]).self) { group in
                 for (offset, url) in urls.enumerated() {
@@ -85,7 +104,11 @@ public enum ContentService {
                 }
             }
             for offset in 0..<urls.count {
-                pageTexts.append(contentsOf: pagesByIndex[offset] ?? [])
+                let texts = pagesByIndex[offset] ?? []
+                if let signature = ContentPageKey.signature(texts) {
+                    guard seenTexts.insert(signature).inserted else { continue }
+                }
+                pageTexts.append(contentsOf: texts)
             }
         }
 

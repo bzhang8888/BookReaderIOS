@@ -25,6 +25,40 @@ final class SearchResultGrouperTests: XCTestCase {
         XCTAssertEqual(merged[0].entries.map(\.bookSourceName), ["SiteA", "SiteB"])
     }
 
+    func testSitesWritingNameAndAuthorDifferentlyAreStillOneBook() {
+        let groups = SearchResultGrouper.merge([
+            result(source: "A", name: "诡秘之主", author: "爱潜水的乌贼"),
+            result(source: "B", name: "诡秘之主", author: "作者：爱潜水的乌贼"),
+            result(source: "C", name: "诡秘之主 作者：爱潜水的乌贼", author: "爱潜水的乌贼 著"),
+            result(source: "D", name: "诡秘之主\u{200B}", author: "爱潜水的乌贼\u{3000}"),
+            result(source: "E", name: "诡秘之主", author: nil),
+            result(source: "F", name: "诡秘之主", author: "另一个人"),
+        ], into: [])
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].entries.map(\.bookSourceName), ["A", "B", "C", "D", "E"])
+        XCTAssertEqual(groups[1].entries.map(\.bookSourceName), ["F"])
+        XCTAssertNotEqual(groups[0].id, groups[1].id)
+    }
+
+    func testAnAuthorlessHitThatCameFirstStillMergesWithTheNamedOne() {
+        let groups = SearchResultGrouper.merge([
+            result(source: "A", name: "三体", author: ""),
+            result(source: "B", name: "三体", author: "刘慈欣"),
+            result(source: "C", name: "三体", author: "作者:刘慈欣"),
+            result(source: "D", name: "三体", author: "别人"),
+        ], into: [])
+        XCTAssertEqual(groups.map { $0.entries.map(\.bookSourceName) }, [["A", "B", "C"], ["D"]])
+    }
+
+    func testNameAndAuthorCleaningMatchesLegado() {
+        XCTAssertEqual(BookNameFormat.name("  斗破苍穹 作者：天蚕土豆 "), "斗破苍穹")
+        XCTAssertEqual(BookNameFormat.name("斗破苍穹 天蚕土豆 著"), "斗破苍穹")
+        XCTAssertEqual(BookNameFormat.name("作者的故事"), "作者的故事", "a title that merely contains 作者 stays")
+        XCTAssertEqual(BookNameFormat.author("作 者： 天蚕土豆"), "天蚕土豆")
+        XCTAssertEqual(BookNameFormat.author("天蚕土豆 著"), "天蚕土豆")
+        XCTAssertEqual(GroupedSearchResult.groupKey(name: "斗破苍穹 ", author: "作者:天蚕土豆"), "斗破苍穹|天蚕土豆")
+    }
+
     func testDifferentAuthorsWithSameTitleAreNotMerged() {
         let a = result(source: "SiteA", name: "Same Title", author: "Author One")
         let b = result(source: "SiteB", name: "Same Title", author: "Author Two")

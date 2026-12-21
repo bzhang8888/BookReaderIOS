@@ -58,6 +58,55 @@ final class ContentServiceTests: XCTestCase {
 
     // MARK: - Pagination (same 3-way branch as TocService)
 
+    // MARK: - The same page must not be added twice
+
+    func testNextPageLinkBackToTheSamePageWrittenDifferentlyIsNotAddedAgain() async throws {
+        // Page 2 links back to page 1 as http:// with a trailing slash and a fragment.
+        let client = StubHTTPClient(responses: [
+            "https://example.com/c/1": #"<div class="content"><p>第一页</p></div><a class="next" href="https://example.com/c/1_2">下一页</a>"#,
+            "https://example.com/c/1_2": #"<div class="content"><p>第二页</p></div><a class="next" href="http://EXAMPLE.com/c/1/#top">下一页</a>"#,
+        ])
+        let result = try await ContentService.fetchContent(
+            source: makeSource(nextContentUrl: "@css:.next@href"), chapter: chapter(), httpClient: client
+        )
+        XCTAssertEqual(result.text, "第一页\n第二页")
+    }
+
+    func testAPageWithTheSameTextAtAnotherAddressStopsPaging() async throws {
+        // "Next page" keeps pointing to new addresses that serve the page already read.
+        let client = StubHTTPClient(responses: [
+            "https://example.com/c/1": #"<div class="content"><p>正文</p></div><a class="next" href="https://example.com/c/1?p=2">下一页</a>"#,
+            "https://example.com/c/1?p=2": #"<div class="content"><p>正文</p></div><a class="next" href="https://example.com/c/1?p=3">下一页</a>"#,
+            "https://example.com/c/1?p=3": #"<div class="content"><p>不应该读到这里</p></div>"#,
+        ])
+        let result = try await ContentService.fetchContent(
+            source: makeSource(nextContentUrl: "@css:.next@href"), chapter: chapter(), httpClient: client
+        )
+        XCTAssertEqual(result.text, "正文")
+        let requested = await client.requestedURLs
+        XCTAssertFalse(requested.contains("https://example.com/c/1?p=3"))
+    }
+
+    func testAPageListThatIncludesTheCurrentPageDoesNotRepeatIt() async throws {
+        let client = StubHTTPClient(responses: [
+            "https://example.com/c/1": #"<div class="content"><p>一</p></div><a class="page" href="/c/1#">1</a><a class="page" href="/c/1_2">2</a><a class="page" href="/c/1_3">3</a>"#,
+            "https://example.com/c/1_2": #"<div class="content"><p>二</p></div>"#,
+            "https://example.com/c/1_3": #"<div class="content"><p>二</p></div>"#,
+        ])
+        let result = try await ContentService.fetchContent(
+            source: makeSource(nextContentUrl: "@css:.page@href"), chapter: chapter(), httpClient: client
+        )
+        XCTAssertEqual(result.text, "一\n二", "the current page and a duplicate page are each left out")
+    }
+
+    func testPageKeysIgnoreSchemeFragmentSlashAndOptions() {
+        XCTAssertEqual(ContentPageKey.key("https://A.com/x/"), ContentPageKey.key("http://a.com/x#frag"))
+        XCTAssertEqual(ContentPageKey.key("https://a.com:443/x"), ContentPageKey.key("https://a.com/x"))
+        XCTAssertEqual(ContentPageKey.key(#"https://a.com/x,{"method":"POST"}"#), ContentPageKey.key("https://a.com/x"))
+        XCTAssertNotEqual(ContentPageKey.key("https://a.com/x?p=2"), ContentPageKey.key("https://a.com/x?p=3"))
+        XCTAssertNotEqual(ContentPageKey.key("https://a.com/x_2"), ContentPageKey.key("https://a.com/x"))
+    }
+
     func testSerialContentPaginationAcrossTwoPages() async throws {
         let page1 = """
         <div class="content"><p>Page one text.</p></div>
