@@ -12,7 +12,7 @@ public enum HTMLTextFormatter {
     /// `baseURL` (the chapter page) resolves relative image addresses. Each `<img>` becomes its own
     /// `ChapterImage` line instead of disappearing with the other tags.
     public static func plainText(from html: String, baseURL: String? = nil) -> String {
-        var normalized = html
+        var normalized = unifiedLineBreaks(html)
         // Images are swapped for a marker the tag stripper below doesn't touch, then restored as
         // image lines once the text is clean.
         var images: [String] = []
@@ -59,9 +59,32 @@ public enum HTMLTextFormatter {
         return result
     }
 
+    /// Legado's `HtmlFormatter` line-break tags -- opening *and* closing, with any attributes, any
+    /// case: `<br class="x">`, `</br>`, an unclosed `<p>一<p>二`, `<dd>` lists all start a new line
+    /// (before, only a bare `<br>` and closing `</p></div></li></hN>` did, so such paragraphs ran
+    /// together on one line).
     private static let blockBreakPatterns = [
-        #"<br\s*/?>"#, #"</p>"#, #"</div>"#, #"</li>"#, #"</h[1-6]>"#
+        #"</?(?:div|p|br|hr|h[1-6]|article|dd|dl|dt|li|section|tr)\b[^>]*>"#
     ]
+
+    /// `\r\n`, a lone `\r`, and the Unicode line / paragraph separators all as `\n`.
+    public static func unifiedLineBreaks(_ text: String) -> String {
+        guard text.contains("\r") || text.contains("\u{2028}") || text.contains("\u{2029}") else { return text }
+        return text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+    }
+
+    /// Chapter text whose line breaks were already lost upstream (a rule that flattens the page
+    /// with `@text`) still shows where paragraphs started: a 首行缩进 of two full-width spaces, or
+    /// four or more ordinary / non-breaking spaces, in the middle of a line. Each one starts a new
+    /// line; indents at the start of a line are left for the reader's own 首行缩进.
+    public static func splittingMergedParagraphs(_ text: String) -> String {
+        let unified = unifiedLineBreaks(text)
+        guard unified.contains("\u{3000}\u{3000}") || unified.contains("    ") || unified.contains("\u{00A0}") else { return unified }
+        return replace(#"(?<=\S)[ \t\u00A0]*(?:\u3000{2,}|[ \u00A0]{4,})[ \t\u00A0\u3000]*(?=\S)"#, in: unified, with: "\n")
+    }
 
     private static func replace(_ pattern: String, in text: String, with template: String) -> String {
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
@@ -73,7 +96,7 @@ public enum HTMLTextFormatter {
 
     private static let namedEntities: [String: String] = [
         "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'",
-        "&nbsp;": " "
+        "&nbsp;": " ", "&ensp;": " ", "&emsp;": "\u{3000}", "&thinsp;": "", "&zwnj;": "", "&zwj;": ""
     ]
 
     private static func unescapeEntities(_ text: String) -> String {

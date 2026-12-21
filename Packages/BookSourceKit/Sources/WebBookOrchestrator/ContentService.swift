@@ -112,7 +112,7 @@ public enum ContentService {
             }
         }
 
-        var fullText = pageTexts.joined(separator: "\n")
+        var fullText = HTMLTextFormatter.splittingMergedParagraphs(pageTexts.joined(separator: "\n"))
 
         if let subRule = rule.subContent, !subRule.isEmpty,
            let sub = try? RuleEngine.extractString(subRule, from: firstContent, context: firstContext), !sub.isEmpty {

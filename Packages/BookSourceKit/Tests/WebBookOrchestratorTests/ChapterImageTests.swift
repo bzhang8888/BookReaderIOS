@@ -76,6 +76,28 @@ final class ChapterImageTests: XCTestCase {
         XCTAssertEqual(withOptions.headers, ["User-Agent": "UA", "Referer": "https://x.com", "Cookie": "a=1"])
     }
 
+    func testEveryLegadoLineBreakTagStartsANewLine() {
+        let html = #"<div id="c">第一段<br class="x">第二段</br>第三段<p>第四段<p>第五段<dd>第六段<hr/>第七段<BR>第八段</div>"#
+        XCTAssertEqual(
+            HTMLTextFormatter.plainText(from: html).components(separatedBy: "\n"),
+            ["第一段", "第二段", "第三段", "第四段", "第五段", "第六段", "第七段", "第八段"]
+        )
+        // <pre> / <param> aren't <p>.
+        XCTAssertEqual(HTMLTextFormatter.plainText(from: "a<pre>b</pre>c"), "abc")
+        XCTAssertEqual(HTMLTextFormatter.plainText(from: "甲&emsp;乙&ensp;丙"), "甲\u{3000}乙 丙")
+    }
+
+    func testOtherLineBreakCharactersAndIndentsInTheMiddleOfALine() {
+        XCTAssertEqual(HTMLTextFormatter.unifiedLineBreaks("一\r\n二\r三\u{2028}四"), "一\n二\n三\n四")
+        // A page flattened by @text: paragraphs only show as 首行缩进 mid-line.
+        let flattened = "　　第一段结束了。　　第二段开始。    第三段在这里。\u{00A0}\u{00A0}\u{00A0}\u{00A0}第四段。"
+        XCTAssertEqual(
+            HTMLTextFormatter.splittingMergedParagraphs(flattened).components(separatedBy: "\n"),
+            ["　　第一段结束了。", "第二段开始。", "第三段在这里。", "第四段。"]
+        )
+        XCTAssertEqual(HTMLTextFormatter.splittingMergedParagraphs("一句话 两个词"), "一句话 两个词", "ordinary spaces stay")
+    }
+
     func testReadAloudSkipsImageLines() {
         XCTAssertFalse(ReadAloudTextFilter.isSpeakable(#"<img src="https://a.com/1.jpg">"#))
         XCTAssertTrue(ReadAloudTextFilter.isSpeakable("有图片的那一章"))
