@@ -490,7 +490,7 @@ struct ReaderView: View {
     // stage gets its own independently-inferred `some View` type instead of one combined one; no
     // modifier's content or order changes at all, this is a pure compile-time-cost split.
     var body: some View {
-        let stage1 = Group {
+        let stage1Typed = Group {
             if pageTurnStyle.isPaginated {
                 PagedChapterReaderView(
                     text: text,
@@ -775,7 +775,12 @@ struct ReaderView: View {
                 }
             }
         }
-        let stage2 = stage1
+        // Each stage is type-erased: SwiftUI nests every modifier one level deeper in the view's
+        // type, and with ~60 of them the Swift runtime's type decoding ran the iPhone's 1 MB main
+        // thread stack out the moment the reader was pushed (EXC_BAD_ACCESS in decodeMangledType,
+        // only on a real phone -- the simulator's stack is bigger). AnyView keeps each piece shallow.
+        let stage1 = AnyView(stage1Typed)
+        let stage2Typed = stage1
             .navigationTitle(displayTitle(at: currentIndex))
             .navigationBarTitleDisplayMode(.inline)
         // Permanently hidden (not conditional on `isChromeVisible`) -- a custom `.overlay(alignment:
@@ -973,7 +978,8 @@ struct ReaderView: View {
             if currentIndex == 0 { await loadBookInfoForCover() }
         }
         .task { httpTTSEngines = (try? await env.httpTTSEngineStore.all()) ?? [] }
-        return stage2
+        let stage2 = AnyView(stage2Typed)
+        let stage3Typed = stage2
             .sheet(isPresented: $isShowingStyleSheet) {
             ReaderStyleSheet()
         }
@@ -1104,6 +1110,8 @@ struct ReaderView: View {
             AnnotationEditView(annotation: annotation, onSave: { saveAnnotation($0) }, onDelete: { deleteAnnotation($0) })
         }
         .task(id: bookUrl) { await reloadAnnotations() }
+        let stage3 = AnyView(stage3Typed)
+        return stage3
         .sheet(isPresented: $isShowingBookDetail) {
             NavigationStack {
                 BookDetailView(source: source, bookUrl: bookUrl, fallbackName: bookTitle, fallbackAuthor: bookAuthor)

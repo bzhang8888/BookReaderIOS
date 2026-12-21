@@ -479,6 +479,7 @@ struct LocalReaderView: View {
             .padding()
             .background(.bar)
         }
+        .typeErased()
         .navigationTitle(displayedChapterTitle)
         .navigationBarTitleDisplayMode(.inline)
         // Matches `ReaderView`'s same fix -- without this, the main app's 书架/发现/订阅/我的 tab
@@ -608,6 +609,7 @@ struct LocalReaderView: View {
         } message: {
             Text("确定要跳转章节吗？")
         }
+        .typeErased()
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = keepScreenOn
             startVolumeButtonPagingIfEnabled(proxy: scrollProxy)
