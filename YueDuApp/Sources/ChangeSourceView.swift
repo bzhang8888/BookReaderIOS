@@ -48,13 +48,16 @@ struct ChangeSourceView: View {
     @State private var bookScores: [String: Int] = [:]
     @State private var sourceScores: [String: Int] = [:]
 
-    private var cacheKey: String { "\(bookName)|\(bookAuthor ?? "")|\(currentBookSourceUrl)" }
-
+    /// What's listed: every result except the source the book is on right now (it's searched
+    /// too, so that after switching away it shows up here like any other).
+    private var visibleGroups: [GroupedSearchResult] {
+        ChangeSourceSearchState.hiding(sourceUrl: currentBookSourceUrl, in: groups)
+    }
     private var exactGroups: [GroupedSearchResult] {
-        groups.filter(isExactMatch)
+        visibleGroups.filter(isExactMatch)
     }
     private var otherGroups: [GroupedSearchResult] {
-        groups.filter { !isExactMatch($0) }
+        visibleGroups.filter { !isExactMatch($0) }
     }
 
     var body: some View {
@@ -75,11 +78,11 @@ struct ChangeSourceView: View {
             }
         }
         .overlay {
-            if isSearching && groups.isEmpty {
+            if isSearching && visibleGroups.isEmpty {
                 ProgressView("正在其他书源里查找…")
             } else if isSwitching {
                 ProgressView("正在切换…")
-            } else if hasSearchedOnce && !isSearching && groups.isEmpty {
+            } else if hasSearchedOnce && !isSearching && visibleGroups.isEmpty {
                 ContentUnavailableView(
                     "没有找到其他源", systemImage: "arrow.triangle.2.circlepath",
                     description: Text("已启用的其他书源里没搜到相关结果")
@@ -298,14 +301,6 @@ struct ChangeSourceView: View {
         let all = (try? await env.bookSourceStore.enabled()) ?? []
         sources = all
         await loadScores()
-        if useCache, let cached = env.changeSourceCache.value(for: cacheKey) {
-            groups = cached.value
-            cachedAt = cached.storedAt
-            hasSearchedOnce = true
-            return
-        }
-        cachedAt = nil
-        groups = []
         // Real bug found comparing against Legado: candidates used to be filtered only by URL, so a
         // same-titled result on an audio (`bookSourceType == 1`) or manga (`== 2`) source could be
         // offered as a "换源" target for a book still open in the text reader -- switching would feed
@@ -313,27 +308,40 @@ struct ChangeSourceView: View {
         // fallback if `currentBookSourceUrl` somehow isn't found among enabled sources: every current
         // caller of this view (reader/detail/shelf) only ever opens it for a text book.
         let currentType = all.first(where: { $0.bookSourceUrl == currentBookSourceUrl })?.bookSourceType ?? 0
-        let candidates = all.filter { $0.bookSourceUrl != currentBookSourceUrl && $0.bookSourceType == currentType }
-        guard !candidates.isEmpty else {
+        // The source the book is on now is searched too (and hidden from the list), so the results
+        // stay valid after switching -- see `ChangeSourceSearchState`.
+        let candidates = all.filter { $0.bookSourceType == currentType }
+        let cacheKey = ChangeSourceSearchState.key(name: bookName, author: bookAuthor, sourceType: currentType)
+        var state = ChangeSourceSearchState()
+        if useCache, let cached = env.changeSourceCache.value(for: cacheKey) {
+            state = cached.value
+            cachedAt = cached.storedAt
+        } else {
+            cachedAt = nil
+        }
+        groups = state.groups
+        let remaining = state.remaining(candidates)
+        guard !remaining.isEmpty else {
             hasSearchedOnce = true
             return
         }
 
         isSearching = true
-        searchProgress = (done: 0, total: candidates.count)
-        let stream = MultiSourceSearchService.search(sources: candidates, keyword: bookName, httpClient: env.httpClient)
+        searchProgress = (done: candidates.count - remaining.count, total: candidates.count)
+        let stream = MultiSourceSearchService.search(sources: remaining, keyword: bookName, httpClient: env.httpClient)
         // Cancelling `searchTask` ("停止", or leaving the screen) ends this loop early; the stream's
-        // `onTermination` cancels the in-flight requests. Partial results stay on screen but
-        // aren't cached, so the next open searches again.
+        // `onTermination` cancels the in-flight requests. Every answer is saved as it arrives, so
+        // the next open carries on with the sources that hadn't answered yet.
         for await outcome in stream {
-            groups = SearchResultGrouper.merge(outcome.results, into: groups)
+            state.record(outcome.results, from: outcome.source.bookSourceUrl)
+            groups = state.groups
+            env.changeSourceCache.store(state, for: cacheKey)
             searchProgress = (done: (searchProgress?.done ?? 0) + 1, total: candidates.count)
             lastFinishedSourceName = outcome.source.bookSourceName
         }
         groups = groups.rankedByRelevance(query: bookName)
-        if !Task.isCancelled {
-            env.changeSourceCache.store(groups, for: cacheKey)
-        }
+        state.groups = groups
+        env.changeSourceCache.store(state, for: cacheKey)
         isSearching = false
         searchProgress = nil
         lastFinishedSourceName = nil

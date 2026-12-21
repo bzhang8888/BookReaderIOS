@@ -1,4 +1,5 @@
 import Foundation
+import BookSourceModel
 
 /// Candidate order on the change-source picker -- Legado's `ChangeBookSourceViewModel` comparator
 /// (book score, then source score, then original order) with this app's real fetched chapter count
@@ -78,5 +79,45 @@ public final class ExpiringCache<Value>: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         entries.removeValue(forKey: key)
+    }
+}
+
+/// 换源 results kept per book: what's been found and which sources were already asked. Keyed by the
+/// book alone (not by the source it's on now), so after switching to one of the results the next
+/// 换源 shows the same list straight away -- the source just left included -- and a search that was
+/// interrupted (a result picked before every source answered) carries on with the sources it
+/// hadn't reached instead of starting over.
+public struct ChangeSourceSearchState {
+    public var groups: [GroupedSearchResult]
+    public var searchedSourceUrls: Set<String>
+
+    public init(groups: [GroupedSearchResult] = [], searchedSourceUrls: Set<String> = []) {
+        self.groups = groups
+        self.searchedSourceUrls = searchedSourceUrls
+    }
+
+    /// One book (cleaned name and author, like search merging) of one kind (text / audio / manga).
+    public static func key(name: String, author: String?, sourceType: Int) -> String {
+        "\(sourceType)|" + GroupedSearchResult.groupKey(name: name, author: author)
+    }
+
+    /// The sources still to ask, in the given order.
+    public func remaining(_ candidates: [BookSource]) -> [BookSource] {
+        candidates.filter { !searchedSourceUrls.contains($0.bookSourceUrl) }
+    }
+
+    public mutating func record(_ results: [SearchResult], from sourceUrl: String) {
+        groups = SearchResultGrouper.merge(results, into: groups)
+        searchedSourceUrls.insert(sourceUrl)
+    }
+
+    /// The list to show for a book currently read on `sourceUrl`: that source's own entries left
+    /// out (and any book only it had).
+    public static func hiding(sourceUrl: String, in groups: [GroupedSearchResult]) -> [GroupedSearchResult] {
+        groups.compactMap { group in
+            var group = group
+            group.entries.removeAll { $0.bookSourceUrl == sourceUrl }
+            return group.entries.isEmpty ? nil : group
+        }
     }
 }

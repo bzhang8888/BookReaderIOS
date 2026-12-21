@@ -49,7 +49,8 @@ final class AppEnvironment: ObservableObject {
     /// 换源 thumbs-up/down (see `SourceScoreStore`).
     let sourceScoreStore: SourceScoreStore
     /// Recent 换源 search results per book, so reopening the sheet is instant (30 minutes).
-    let changeSourceCache = ExpiringCache<[GroupedSearchResult]>(lifetime: 30 * 60)
+    /// 换源 results per book (see `ChangeSourceSearchState`), kept for 12 hours this launch.
+    let changeSourceCache = ExpiringCache<ChangeSourceSearchState>(lifetime: 12 * 3600)
     let sourceVariableStore: SourceVariableStore
     let httpClient: any HTTPClient
     #if canImport(Network)
